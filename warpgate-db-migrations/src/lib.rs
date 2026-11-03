@@ -101,6 +101,7 @@ mod m00094_unique_role_names;
 mod m00095_kubernetes_sessions;
 mod m00096_user_email_disabled;
 mod m00097_log_entry_level;
+mod m00098_recording_list_indexes;
 
 pub(crate) mod helpers;
 
@@ -207,6 +208,7 @@ impl MigratorTrait for Migrator {
             Box::new(m00095_kubernetes_sessions::Migration),
             Box::new(m00096_user_email_disabled::Migration),
             Box::new(m00097_log_entry_level::Migration),
+            Box::new(m00098_recording_list_indexes::Migration),
         ]
     }
 }

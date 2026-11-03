@@ -1,162 +1,87 @@
 <script lang="ts">
     import { ChevronRight, Download, Play, Search } from '@lucide/svelte'
     import { Alert } from '@sveltestrap/sveltestrap'
-    import {
-        api,
-        type Recording,
-        RecordingKind,
-        type TargetSessionSnapshot,
-        type UserSessionSnapshot,
-    } from 'admin/lib/api'
+    import { api, RecordingKind, type RecordingListItem } from 'admin/lib/api'
     import { adminPermissions } from 'admin/lib/store'
     import DelayedSpinner from 'common/DelayedSpinner.svelte'
     import EmptyState from 'common/EmptyState.svelte'
     import { stringifyError } from 'common/errors'
-    import {
-        type RecordingMetadata,
-        recordingMetadataToFieldSet,
-        recordingTypeLabel,
-    } from 'common/recordings'
+    import { recordingTypeLabel } from 'common/recordings'
     import KindBadge from 'common/ui/KindBadge.svelte'
-    import { kindLabel } from 'common/ui/kinds'
     import PageHeader from 'common/ui/PageHeader.svelte'
+    import { formatSize } from 'gateway/web-ssh/format'
     import { untrack } from 'svelte'
     import { link } from 'svelte-spa-router'
-    import { formatSpan, recordingLink, targetKind } from './sessionHelpers'
+    import { formatSpan, recordingLink } from './sessionHelpers'
 
-    // There is no admin endpoint listing recordings, so the list is assembled
-    // from sessions (newest first) and each session's recordings, a batch of
-    // sessions at a time.
-    const SESSION_BATCH = 25
-    // Keep fetching batches until at least this many rows arrived (sessions
-    // without recordings, e.g. HTTP, would otherwise make for short pages).
-    const MIN_ROWS_PER_LOAD = 20
-    const MAX_BATCHES_PER_LOAD = 8
+    const PAGE_SIZE = 50
+    const SEARCH_DEBOUNCE_MS = 300
 
-    interface Row {
-        recording: Recording
-        session: UserSessionSnapshot
-        targetSession?: TargetSessionSnapshot
-        haystack: string
-    }
-
-    let rows: Row[] = $state([])
-    let sessionOffset = 0
-    let sessionTotal = $state<number | undefined>()
+    let items: RecordingListItem[] = $state([])
+    let total = $state<number | undefined>()
     let loading = $state(false)
     let error: string | undefined = $state()
     let query = $state('')
+    /** The search the loaded items belong to */
+    let loadedQuery = $state('')
+    // Responses to an outdated search are dropped
+    let generation = 0
 
-    const canList = $derived(
-        $adminPermissions.recordingsView && $adminPermissions.sessionsView,
-    )
-    const hasMore = $derived(
-        sessionTotal === undefined || sessionOffset < sessionTotal,
-    )
+    const hasMore = $derived(total === undefined || items.length < total)
 
-    const visibleRows = $derived.by(() => {
-        const q = query.trim().toLowerCase()
-        return q ? rows.filter(r => r.haystack.includes(q)) : rows
-    })
-
-    function parseMetadata(recording: Recording): RecordingMetadata | null {
-        try {
-            return JSON.parse(recording.metadata)
-        } catch {
-            return null
-        }
-    }
-
-    function makeRow(recording: Recording, session: UserSessionSnapshot): Row {
-        const targetSession = session.targetSessions.find(
-            t => t.id === recording.sessionId,
-        )
-        const kind = targetKind(targetSession?.target)
-        const metadata = parseMetadata(recording)
-        const haystack = [
-            session.username,
-            targetSession?.target?.name,
-            kind ? kindLabel(kind) : session.protocol,
-            recordingTypeLabel(recording),
-            session.remoteAddress,
-            ...(metadata
-                ? recordingMetadataToFieldSet(metadata).map(f => f[1])
-                : []),
-        ]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase()
-        return { recording, session, targetSession, haystack }
-    }
-
-    async function loadMore() {
-        if (loading || !hasMore) {
-            return
-        }
+    async function load(search: string, reset: boolean) {
+        const current = ++generation
         loading = true
         error = undefined
         try {
-            let added = 0
-            for (
-                let batch = 0;
-                batch < MAX_BATCHES_PER_LOAD &&
-                added < MIN_ROWS_PER_LOAD &&
-                (sessionTotal === undefined || sessionOffset < sessionTotal);
-                batch++
-            ) {
-                const page = await api.getSessions({
-                    offset: sessionOffset,
-                    limit: SESSION_BATCH,
-                    loggedInOnly: true,
-                })
-                sessionTotal = page.total
-                sessionOffset += page.items.length
-                if (!page.items.length) {
-                    sessionTotal = sessionOffset
-                    break
-                }
-                const perSession = await Promise.all(
-                    page.items.map(session =>
-                        api
-                            .getSessionRecordings({ id: session.id })
-                            .then(recordings =>
-                                recordings.map(r => makeRow(r, session)),
-                            )
-                            .catch(() => [] as Row[]),
-                    ),
-                )
-                const newRows = perSession
-                    .flat()
-                    .filter(
-                        r => !rows.some(x => x.recording.id === r.recording.id),
-                    )
-                    .sort(
-                        (a, b) =>
-                            b.recording.started.getTime() -
-                            a.recording.started.getTime(),
-                    )
-                rows = [...rows, ...newRows]
-                added += newRows.length
+            const page = await api.getRecordings({
+                offset: reset ? 0 : items.length,
+                limit: PAGE_SIZE,
+                search: search || undefined,
+            })
+            if (current !== generation) {
+                return
             }
+            const known = new Set(reset ? [] : items.map(i => i.id))
+            items = [
+                ...(reset ? [] : items),
+                ...page.items.filter(i => !known.has(i.id)),
+            ]
+            total = page.total
+            loadedQuery = search
         } catch (e) {
-            error = await stringifyError(e)
+            if (current === generation) {
+                error = await stringifyError(e)
+            }
         } finally {
-            loading = false
+            if (current === generation) {
+                loading = false
+            }
         }
     }
 
-    // First load, once the permissions are known
-    $effect(() => {
-        if (canList) {
-            untrack(() => {
-                if (sessionTotal === undefined && !loading && !error) {
-                    void loadMore()
-                }
-            })
+    function loadMore() {
+        if (!loading && hasMore) {
+            void load(loadedQuery, false)
         }
+    }
+
+    // First load once the permission is known, then again whenever the search
+    // settles
+    $effect(() => {
+        if (!$adminPermissions.recordingsView) {
+            return
+        }
+        const search = query.trim()
+        const first = untrack(() => total === undefined && !loading)
+        const timeout = setTimeout(
+            () => void load(search, true),
+            first ? 0 : SEARCH_DEBOUNCE_MS,
+        )
+        return () => clearTimeout(timeout)
     })
 
-    function duration(recording: Recording): string | null {
+    function duration(recording: RecordingListItem): string | null {
         return recording.ended
             ? formatSpan(
                   recording.ended.getTime() - recording.started.getTime(),
@@ -167,16 +92,11 @@
 
 <PageHeader
     title="Recordings"
-    subtitle="Replay any past session. Search by user, target or session type."
+    subtitle="Replay any past session. Search by user, target or command."
 />
 
 {#if !$adminPermissions.recordingsView}
     <Alert color="warning">You have no permission to view recordings.</Alert>
-{:else if !$adminPermissions.sessionsView}
-    <Alert color="warning">
-        Recordings are listed per session, which needs the permission to view
-        sessions. Open a recording from a link instead.
-    </Alert>
 {:else}
     <div class="search">
         <Search size={16} aria-hidden="true" />
@@ -193,71 +113,69 @@
         <Alert color="danger">{error}</Alert>
     {/if}
 
-    {#if !rows.length && loading}
+    {#if !items.length && loading}
         <DelayedSpinner />
-    {:else if !rows.length && !hasMore}
-        <EmptyState
-            title="No recordings yet"
-            hint="Sessions are recorded when recording is enabled for their protocol."
-        />
-    {:else}
-        {#if visibleRows.length}
-            <div class="list wg-surface">
-                {#each visibleRows as row (row.recording.id)}
-                    {@const kind = targetKind(row.targetSession?.target)}
-                    {@const dur = duration(row.recording)}
-                    <a
-                        class="rec-row"
-                        href={recordingLink(row.recording, row.session.id)}
-                        use:link
-                    >
-                        <div class="tile" aria-hidden="true">
-                            {#if row.recording.kind === RecordingKind.Traffic}
-                                <Download size={16} />
-                            {:else}
-                                <Play size={16} />
-                            {/if}
-                        </div>
-                        <div class="main">
-                            <div class="line">
-                                <span class="target">
-                                    {row.targetSession?.target?.name ??
-                                        row.session.protocol}
-                                </span>
-                                {#if kind}
-                                    <KindBadge {kind} />
-                                {/if}
-                                <span class="type">
-                                    {recordingTypeLabel(row.recording)}
-                                </span>
-                            </div>
-                            <div class="sub">
-                                {row.session.username ?? 'unknown user'}
-                                ·
-                                {row.recording.started.toLocaleString()}
-                            </div>
-                        </div>
-                        <div class="stats">
-                            {#if dur}
-                                <span>{dur}</span>
-                            {:else}
-                                <span class="live">
-                                    <span class="dot wg-pulse"></span>Live
-                                </span>
-                            {/if}
-                        </div>
-                        <ChevronRight size={16} class="chev" />
-                    </a>
-                {/each}
+    {:else if !items.length && total !== undefined}
+        {#if loadedQuery}
+            <div class="no-match wg-surface">
+                No recordings match “{loadedQuery}”.
             </div>
         {:else}
-            <div class="no-match wg-surface">
-                No loaded recordings match “{query}”.
-                {#if hasMore}
-                    Load older sessions to search further.
-                {/if}
-            </div>
+            <EmptyState
+                title="No recordings yet"
+                hint="Sessions are recorded when recording is enabled for their protocol."
+            />
         {/if}
+    {:else if items.length}
+        <div class="list wg-surface" class:stale={loading}>
+            {#each items as item (item.id)}
+                {@const dur = duration(item)}
+                <a
+                    class="rec-row"
+                    href={recordingLink(item, item.userSessionId)}
+                    use:link
+                >
+                    <div class="tile" aria-hidden="true">
+                        {#if item.kind === RecordingKind.Traffic}
+                            <Download size={16} />
+                        {:else}
+                            <Play size={16} />
+                        {/if}
+                    </div>
+                    <div class="main">
+                        <div class="line">
+                            <span class="target">
+                                {item.targetName ?? 'Deleted target'}
+                            </span>
+                            {#if item.targetKind}
+                                <KindBadge kind={item.targetKind} />
+                            {/if}
+                            <span class="type">
+                                {recordingTypeLabel(item)}
+                            </span>
+                        </div>
+                        <div class="sub">
+                            {item.username ?? 'unknown user'}
+                            ·
+                            {item.started.toLocaleString()}
+                        </div>
+                    </div>
+                    <div class="stats">
+                        {#if dur}
+                            <span>{dur}</span>
+                        {:else}
+                            <span class="live">
+                                <span class="dot wg-pulse"></span>Live
+                            </span>
+                        {/if}
+                        {#if item.sizeBytes !== undefined}
+                            <span>{formatSize(item.sizeBytes)}</span>
+                        {/if}
+                    </div>
+                    <ChevronRight size={16} class="chev" />
+                </a>
+            {/each}
+        </div>
 
         {#if hasMore}
             <div class="more">
@@ -267,7 +185,7 @@
                     disabled={loading}
                     onclick={loadMore}
                 >
-                    {loading ? 'Loading…' : 'Load older recordings'}
+                    {loading ? 'Loading…' : 'Load more'}
                 </button>
             </div>
         {/if}
@@ -298,6 +216,11 @@
 
     .list {
         overflow: hidden;
+        transition: opacity 0.15s;
+
+        &.stale {
+            opacity: 0.6;
+        }
     }
 
     .rec-row {

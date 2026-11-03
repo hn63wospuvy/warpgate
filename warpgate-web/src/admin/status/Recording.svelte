@@ -4,6 +4,7 @@
     import {
         api,
         type Recording,
+        type RecordingDetail,
         RecordingKind,
         type TargetSessionSnapshot,
         type UserSessionSnapshot,
@@ -19,6 +20,7 @@
     } from 'common/recordings'
     import KindBadge from 'common/ui/KindBadge.svelte'
     import PageHeader from 'common/ui/PageHeader.svelte'
+    import { formatSize } from 'gateway/web-ssh/format'
     import { onDestroy } from 'svelte'
     import { link, router } from 'svelte-spa-router'
     import { adminPermissions } from '../lib/store'
@@ -41,7 +43,7 @@
     const COMMANDS_POLL_MS = 5000
 
     let error: string | null = $state(null)
-    let recording: Recording | null = $state(null)
+    let recording: RecordingDetail | null = $state(null)
     let session: UserSessionSnapshot | null = $state(null)
     let targetSession: TargetSessionSnapshot | undefined = $state()
     let commands: DetectedCommand[] = $state([])
@@ -89,6 +91,9 @@
                   )
                 : 'Live now',
         ]
+        if (recording.sizeBytes !== undefined) {
+            parts.push(formatSize(recording.sizeBytes))
+        }
         for (const [key, value] of metadata
             ? recordingMetadataToFieldSet(metadata)
             : []) {

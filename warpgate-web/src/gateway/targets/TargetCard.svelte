@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { timeAgo } from 'admin/lib/time'
     import KindBadge from 'common/ui/KindBadge.svelte'
     import KindIcon from 'common/ui/KindIcon.svelte'
     import { TargetKind, type TargetSnapshot } from 'gateway/lib/api'
@@ -47,9 +48,19 @@
         <div class="spacer"></div>
     {/if}
     <div class="bottom">
-        <span class="status">
+        <span class="status" class:busy>
             {#if busy}
                 Connecting…
+            {:else if target.lastUsed}
+                Last used
+                <time
+                    datetime={target.lastUsed.toISOString()}
+                    title={target.lastUsed.toLocaleString()}
+                >
+                    {timeAgo(target.lastUsed)}
+                </time>
+            {:else}
+                Never used
             {/if}
         </span>
         {#if action.href}
@@ -189,8 +200,16 @@
 
     .status {
         flex: 1;
+        min-width: 0;
         font-size: 12px;
-        color: var(--wg-accent-strong);
+        color: var(--wg-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+
+        &.busy {
+            color: var(--wg-accent-strong);
+        }
     }
 
     .action {

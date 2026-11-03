@@ -193,6 +193,36 @@ impl Storage {
         }
     }
 
+    /// Bytes a recording occupies on this node's disk, summed over its files,
+    /// from file metadata only. `None` when that is unknown here: a completed
+    /// recording on S3 (not probed, to keep listings free of network calls),
+    /// or one whose files live on another cluster node or are gone.
+    pub(crate) async fn local_size(&self, recording: &Recording::Model) -> Option<u64> {
+        if let FileAccess::S3 { .. } = self.access(recording, RecordingFile::NDJsonData) {
+            return None;
+        }
+        // Gen 1 is a single file, which every `RecordingFile` resolves to.
+        let files: &[RecordingFile] = if recording.generation >= 2 {
+            &[
+                RecordingFile::NDJsonData,
+                RecordingFile::Index,
+                RecordingFile::TcpDumpData,
+            ]
+        } else {
+            &[RecordingFile::NDJsonData]
+        };
+        let mut total = None;
+        for file in files {
+            if let Ok(meta) =
+                tokio::fs::metadata(local_path_in(&self.local_root, recording, *file)).await
+                && meta.is_file()
+            {
+                *total.get_or_insert(0) += meta.len();
+            }
+        }
+        total
+    }
+
     /// Delete a recording's files from this storage — its S3 objects (if any)
     /// and the local folder (best-effort; on S3 the scratch is already gone).
     pub(crate) async fn remove(&self, session_id: &TargetSessionId, name: &str) -> Result<()> {

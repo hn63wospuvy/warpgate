@@ -243,7 +243,7 @@
             "content": {
               "application/json; charset=utf-8": {
                 "schema": {
-                  "$ref": "#/components/schemas/Recording"
+                  "$ref": "#/components/schemas/RecordingDetail"
                 }
               }
             }
@@ -264,6 +264,76 @@
           }
         ],
         "operationId": "get_recording"
+      }
+    },
+    "/recordings": {
+      "get": {
+        "summary": "Recordings, newest first. `search` matches the username, the target\nname and shell commands detected in the recorded session.",
+        "parameters": [
+          {
+            "name": "offset",
+            "schema": {
+              "type": "integer",
+              "format": "uint64"
+            },
+            "in": "query",
+            "required": false,
+            "deprecated": false,
+            "explode": true
+          },
+          {
+            "name": "limit",
+            "schema": {
+              "type": "integer",
+              "format": "uint64"
+            },
+            "in": "query",
+            "required": false,
+            "deprecated": false,
+            "explode": true
+          },
+          {
+            "name": "search",
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "required": false,
+            "deprecated": false,
+            "explode": true
+          },
+          {
+            "name": "kind",
+            "schema": {
+              "$ref": "#/components/schemas/RecordingKind"
+            },
+            "in": "query",
+            "required": false,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_RecordingListItem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          }
+        ],
+        "operationId": "get_recordings"
       }
     },
     "/roles": {
@@ -6316,6 +6386,31 @@
           "ForcedOff"
         ]
       },
+      "PaginatedResponse_RecordingListItem": {
+        "type": "object",
+        "title": "PaginatedResponse_RecordingListItem",
+        "required": [
+          "items",
+          "offset",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RecordingListItem"
+            }
+          },
+          "offset": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "total": {
+            "type": "integer",
+            "format": "uint64"
+          }
+        }
+      },
       "PaginatedResponse_UserSessionSnapshot": {
         "type": "object",
         "title": "PaginatedResponse_UserSessionSnapshot",
@@ -6899,6 +6994,56 @@
           }
         }
       },
+      "RecordingDetail": {
+        "type": "object",
+        "title": "RecordingDetail",
+        "required": [
+          "id",
+          "name",
+          "started",
+          "session_id",
+          "kind",
+          "metadata",
+          "generation"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "started": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ended": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RecordingKind"
+          },
+          "metadata": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Storage layout: 1 = single legacy file, 2 = folder (`data.ndjson`, plus an\n`index.ndjson` for desktop recordings), 3 = folder with an `index.ndjson` for\nterminal recordings too. Defaults to 1 for rows created before the folder layout."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "uint64",
+            "description": "Storage size; absent when unknown (e.g. completed recordings on S3)"
+          }
+        }
+      },
       "RecordingKind": {
         "type": "string",
         "enum": [
@@ -6907,6 +7052,87 @@
           "Kubernetes",
           "Desktop"
         ]
+      },
+      "RecordingListItem": {
+        "type": "object",
+        "title": "RecordingListItem",
+        "description": "A recording with the session context a list needs to show it.",
+        "required": [
+          "id",
+          "name",
+          "started",
+          "session_id",
+          "kind",
+          "metadata",
+          "generation",
+          "user_session_id",
+          "target_id",
+          "session_started"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "started": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ended": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RecordingKind"
+          },
+          "metadata": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Storage layout: 1 = single legacy file, 2 = folder (`data.ndjson`, plus an\n`index.ndjson` for desktop recordings), 3 = folder with an `index.ndjson` for\nterminal recordings too. Defaults to 1 for rows created before the folder layout."
+          },
+          "user_session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "username": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_name": {
+            "type": "string",
+            "description": "The target's current name, else its name when the session started"
+          },
+          "target_kind": {
+            "$ref": "#/components/schemas/TargetKind"
+          },
+          "session_started": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the target session the recording belongs to"
+          },
+          "session_ended": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "uint64",
+            "description": "Storage size; absent when unknown (e.g. completed recordings on S3)"
+          }
+        }
       },
       "RecordingsDiskConfig": {
         "type": "object",
@@ -8005,6 +8231,18 @@
             "type": "string"
           }
         }
+      },
+      "TargetKind": {
+        "type": "string",
+        "enum": [
+          "Http",
+          "Kubernetes",
+          "MySql",
+          "Ssh",
+          "Postgres",
+          "Vnc",
+          "Rdp"
+        ]
       },
       "TargetKubernetesOptions": {
         "type": "object",

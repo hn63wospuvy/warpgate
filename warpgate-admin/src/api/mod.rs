@@ -25,6 +25,7 @@ mod parameters;
 mod password_credentials;
 mod public_key_credentials;
 pub mod recordings_detail;
+mod recordings_list;
 mod roles;
 pub mod session_approvals;
 mod sessions_detail;
@@ -50,7 +51,7 @@ pub fn get() -> impl OpenApi {
     (
         (
             (sessions_list::Api, sessions_detail::Api),
-            recordings_detail::Api,
+            (recordings_detail::Api, recordings_list::Api),
             (roles::ListApi, roles::DetailApi),
             (admin_roles::ListApi, admin_roles::DetailApi),
             (tickets_list::Api, tickets_detail::Api),

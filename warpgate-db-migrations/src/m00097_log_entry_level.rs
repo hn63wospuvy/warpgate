@@ -55,9 +55,20 @@ impl MigrationTrait for Migration {
 #[cfg(test)]
 mod tests {
     use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
+    use sea_orm_migration::MigratorTrait;
     use warpgate_db_entities::Parameters::{ConfigMigrationValues, set_config_migration_values};
 
-    use crate::{migrate_database, migrate_database_down, migrate_database_up};
+    use crate::{Migrator, migrate_database, migrate_database_down, migrate_database_up};
+
+    /// Steps to roll back so that this migration is undone, however many came after it
+    fn steps_to_this_migration() -> u32 {
+        let migrations = Migrator::migrations();
+        let position = migrations
+            .iter()
+            .position(|m| m.name() == "m00097_log_entry_level")
+            .unwrap();
+        (migrations.len() - position) as u32
+    }
 
     async fn has_level_column(db: &DatabaseConnection) -> bool {
         let row = db
@@ -94,11 +105,12 @@ mod tests {
         .await
         .unwrap();
 
-        migrate_database_down(&db, 1).await.unwrap();
+        let steps = steps_to_this_migration();
+        migrate_database_down(&db, steps).await.unwrap();
         assert!(!has_level_column(&db).await);
         assert_eq!(count(&db, r#"SELECT COUNT(*) AS n FROM "log""#).await, 1);
 
-        migrate_database_up(&db, 1).await.unwrap();
+        migrate_database_up(&db, steps).await.unwrap();
         assert!(has_level_column(&db).await);
         // Rows from before the column existed have no level (read as info)
         assert_eq!(
