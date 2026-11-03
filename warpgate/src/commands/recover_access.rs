@@ -59,7 +59,7 @@ pub async fn command(params: &GlobalParams, username: Option<&String>) -> Result
 
     if !dialoguer::Confirm::with_theme(&theme)
             .default(true)
-            .with_prompt("This tool will add a new password for the user and set their HTTP auth policy to only require a password. Continue?")
+            .with_prompt("This tool will add a new password for the user, re-enable the account if it is disabled and set their HTTP auth policy to only require a password. Continue?")
             .interact()? {
                 std::process::exit(0);
             }
@@ -79,6 +79,7 @@ pub async fn command(params: &GlobalParams, username: Option<&String>) -> Result
     User::ActiveModel {
         id: Set(user.id),
         credential_policy: Set(serde_json::to_value(Some(&user.credential_policy))?),
+        disabled: Set(false),
         ..Default::default()
     }
     .update(db)

@@ -59,6 +59,16 @@ pub enum AuditEvent {
         username: String,
         actor_user_id: Uuid,
     },
+    UserDisabled {
+        user_id: Uuid,
+        username: String,
+        actor_user_id: Uuid,
+    },
+    UserEnabled {
+        user_id: Uuid,
+        username: String,
+        actor_user_id: Uuid,
+    },
     TargetSessionStarted {
         session_id: Uuid,
         target_name: String,
@@ -314,6 +324,36 @@ impl AuditEvent {
                     username = %username,
                         related_users = %format_related_ids(&[*user_id, *actor_user_id]),
                     "Deleted user"
+                );
+            }
+            Self::UserDisabled {
+                user_id,
+                username,
+                actor_user_id,
+            } => {
+                info!(
+                    target: "audit",
+                    _type = "UserDisabled1",
+                    user_id = %user_id,
+                    username = %username,
+                    actor_user_id = %actor_user_id,
+                    related_users = %format_related_ids(&[*user_id, *actor_user_id]),
+                    "Disabled user"
+                );
+            }
+            Self::UserEnabled {
+                user_id,
+                username,
+                actor_user_id,
+            } => {
+                info!(
+                    target: "audit",
+                    _type = "UserEnabled1",
+                    user_id = %user_id,
+                    username = %username,
+                    actor_user_id = %actor_user_id,
+                    related_users = %format_related_ids(&[*user_id, *actor_user_id]),
+                    "Enabled user"
                 );
             }
             Self::AccessRoleGranted {

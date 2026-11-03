@@ -34,11 +34,14 @@
             }),
         ).pipe(
             map(users => {
-                const sorted = users.sort((a, b) =>
-                    naturalCompareFactory()(
-                        a.username.toLowerCase(),
-                        b.username.toLowerCase(),
-                    ),
+                // Disabled accounts sink to the bottom of the list
+                const sorted = users.sort(
+                    (a, b) =>
+                        Number(a.disabled) - Number(b.disabled) ||
+                        naturalCompareFactory()(
+                            a.username.toLowerCase(),
+                            b.username.toLowerCase(),
+                        ),
                 )
 
                 return {

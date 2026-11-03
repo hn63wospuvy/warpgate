@@ -31,6 +31,10 @@ pub struct Model {
     pub ldap_object_uuid: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub allowed_ip_ranges: serde_json::Value,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub email: Option<String>,
+    /// A disabled user cannot authenticate through any protocol.
+    pub disabled: bool,
 }
 
 impl Related<super::Role::Entity> for Entity {
@@ -162,6 +166,30 @@ pub fn parse_allowed_ip_ranges(ranges: Vec<String>) -> Result<Vec<IpNet>, Warpga
         .collect()
 }
 
+/// Longest email address accepted (RFC 5321 path limit).
+pub const MAX_EMAIL_LENGTH: usize = 254;
+
+/// Normalizes a user's email for storage: trimmed, with an empty value meaning
+/// none. Validation is deliberately loose — a single `@` with something on
+/// either side, no whitespace, and at most [`MAX_EMAIL_LENGTH`] characters.
+pub fn normalize_email(email: Option<&str>) -> Result<Option<String>, &'static str> {
+    let Some(email) = email.map(str::trim).filter(|email| !email.is_empty()) else {
+        return Ok(None);
+    };
+    if email.chars().count() > MAX_EMAIL_LENGTH {
+        return Err("email is too long");
+    }
+    if email.chars().any(char::is_whitespace) {
+        return Err("email must not contain whitespace");
+    }
+    match email.split_once('@') {
+        Some((local, domain)) if !local.is_empty() && !domain.is_empty() && !domain.contains('@') => {
+            Ok(Some(email.to_owned()))
+        }
+        _ => Err("not a valid email address"),
+    }
+}
+
 impl TryFrom<Model> for User {
     type Error = WarpgateError;
 
@@ -182,6 +210,8 @@ impl TryFrom<Model> for User {
             ldap_server_id: model.ldap_server_id,
             allowed_ip_ranges: allowed_ip_ranges
                 .map(|ranges| ranges.into_iter().map(Into::into).collect()),
+            email: model.email,
+            disabled: model.disabled,
         })
     }
 }
@@ -256,5 +286,33 @@ impl Model {
         .update(db)
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_EMAIL_LENGTH, normalize_email};
+
+    #[test]
+    fn email_is_trimmed_and_empty_means_none() {
+        assert_eq!(normalize_email(None), Ok(None));
+        assert_eq!(normalize_email(Some("")), Ok(None));
+        assert_eq!(normalize_email(Some("   ")), Ok(None));
+        assert_eq!(
+            normalize_email(Some("  alice@example.com ")),
+            Ok(Some("alice@example.com".into()))
+        );
+    }
+
+    #[test]
+    fn email_validation_is_loose_but_rejects_garbage() {
+        assert!(normalize_email(Some("alice")).is_err());
+        assert!(normalize_email(Some("@example.com")).is_err());
+        assert!(normalize_email(Some("alice@")).is_err());
+        assert!(normalize_email(Some("a@b@c")).is_err());
+        assert!(normalize_email(Some("al ice@example.com")).is_err());
+        assert!(normalize_email(Some("alice@localhost")).is_ok());
+        let long = format!("{}@example.com", "a".repeat(MAX_EMAIL_LENGTH));
+        assert!(normalize_email(Some(&long)).is_err());
     }
 }

@@ -52,6 +52,9 @@
             <div class="avatar" aria-hidden="true">{initials(username)}</div>
             <div class="who">
                 <div class="name">{username}</div>
+                {#if $serverInfo.email}
+                    <div class="sub">{$serverInfo.email}</div>
+                {/if}
                 {#if $serverInfo.authorizedViaTicket}
                     <div class="sub">signed in with a ticket</div>
                 {:else if $serverInfo.authorizedViaSsoWithSingleLogout}

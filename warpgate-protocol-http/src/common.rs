@@ -392,6 +392,20 @@ pub async fn authorize_session(
     ctx: &UnauthenticatedRequestContext,
     user_info: AuthStateUserInfo,
 ) -> Result<(), WarpgateError> {
+    // Re-checked at the moment the browser session gains its user: an attempt
+    // that began before the account was disabled must not end in a login.
+    if !User::Entity::find_by_id(user_info.id)
+        .one(&ctx.services().db)
+        .await?
+        .is_some_and(|user| !user.disabled)
+    {
+        tracing::warn!(
+            "Refusing to authorize a browser session for missing or disabled user {}",
+            user_info.username
+        );
+        return Err(WarpgateError::UserNotFound(user_info.username));
+    }
+
     let session_middleware = Data::<&Arc<Mutex<SessionStore>>>::from_request_without_body(req)
         .await
         .context("SessionStore not in request")?;
@@ -460,7 +474,8 @@ pub async fn authorize_session(
 /// node forwards the acting user's id in `x-warpgate-cluster-identity` (see
 /// `cluster_proxy::proxy_or_serve`), so the request runs here as that user;
 /// without the header the peer acts as a bare cluster peer. An id that no
-/// longer resolves to a user fails closed (unauthenticated).
+/// longer resolves to a user, or names a disabled one, fails closed
+/// (unauthenticated).
 async fn cluster_request_authorization(
     ctx: &UnauthenticatedRequestContext,
     req: &Request,
@@ -475,6 +490,7 @@ async fn cluster_request_authorization(
         .one(&ctx.services().db)
         .await
         .map_err(poem::error::InternalServerError)?
+        .filter(|user| !user.disabled)
         .map(|user| {
             RequestAuthorization::Session(SessionAuthorization::User {
                 user_id: user.id,

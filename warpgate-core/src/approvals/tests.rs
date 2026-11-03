@@ -971,6 +971,8 @@ pub(crate) async fn seed_ticket(
         ldap_server_id: Set(None),
         ldap_object_uuid: Set(None),
         allowed_ip_ranges: Set(serde_json::Value::Null),
+        email: Set(None),
+        disabled: Set(false),
     })
     .exec(db)
     .await
@@ -1443,6 +1445,8 @@ mod delivery {
             rate_limit_bytes_per_second: None,
             ldap_server_id: None,
             allowed_ip_ranges: None,
+            email: None,
+            disabled: false,
         }
     }
 

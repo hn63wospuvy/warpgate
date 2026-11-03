@@ -272,6 +272,18 @@
         username: string
     }
 
+    interface UserDisabled1 {
+        _type: 'UserDisabled1'
+        user_id: string
+        username: string
+    }
+
+    interface UserEnabled1 {
+        _type: 'UserEnabled1'
+        user_id: string
+        username: string
+    }
+
     interface UserAuthenticated1 {
         _type: 'UserAuthenticated1'
         user_id: string
@@ -413,6 +425,8 @@
         | AdminRoleRevoked1
         | UserCreated1
         | UserDeleted1
+        | UserDisabled1
+        | UserEnabled1
         | UserAuthenticated1
         | UserAuthenticationFailed1
         | TargetSessionStarted1
@@ -440,6 +454,8 @@
         'AdminRoleRevoked1',
         'UserCreated1',
         'UserDeleted1',
+        'UserDisabled1',
+        'UserEnabled1',
         'UserAuthenticated1',
         'UserAuthenticationFailed1',
         'TargetSessionStarted1',
@@ -698,6 +714,22 @@
                                 {:else if richEntry?._type === 'UserDeleted1'}
                                     <div class="rich-entry">
                                         Deleted user
+                                        <UserBadge
+                                            id={richEntry.user_id}
+                                            name={richEntry.username}
+                                        />
+                                    </div>
+                                {:else if richEntry?._type === 'UserDisabled1'}
+                                    <div class="rich-entry">
+                                        Disabled user
+                                        <UserBadge
+                                            id={richEntry.user_id}
+                                            name={richEntry.username}
+                                        />
+                                    </div>
+                                {:else if richEntry?._type === 'UserEnabled1'}
+                                    <div class="rich-entry">
+                                        Enabled user
                                         <UserBadge
                                             id={richEntry.user_id}
                                             name={richEntry.username}

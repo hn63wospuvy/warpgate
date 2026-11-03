@@ -52,6 +52,17 @@ impl From<sea_orm::DbErr> for CreateTicketRequestError {
     }
 }
 
+/// Whether the user exists and is not disabled.
+async fn user_is_enabled(
+    db: &sea_orm::DatabaseConnection,
+    user_id: Uuid,
+) -> Result<bool, WarpgateError> {
+    Ok(warpgate_db_entities::User::Entity::find_by_id(user_id)
+        .one(db)
+        .await?
+        .is_some_and(|user| !user.disabled))
+}
+
 pub async fn create_ticket_request(
     db: &sea_orm::DatabaseConnection,
     config_provider: &Arc<ConfigProviderEnum>,
@@ -64,6 +75,14 @@ pub async fn create_ticket_request(
     if !policy.ticket_self_service_enabled {
         return Err(CreateTicketRequestError::InvalidInput(
             "Self-service tickets are not enabled".into(),
+        ));
+    }
+
+    // A disabled account can't authenticate, but refuse here too in case a
+    // request is already in flight when it's disabled.
+    if !user_is_enabled(db_conn, params.user_id).await? {
+        return Err(CreateTicketRequestError::InvalidInput(
+            "User not found".into(),
         ));
     }
 
@@ -288,12 +307,8 @@ pub async fn approve_ticket_request(
         return Ok(None);
     };
 
-    let user_exists = warpgate_db_entities::User::Entity::find_by_id(request.user_id)
-        .count(db_conn)
-        .await?
-        > 0;
-
-    if !user_exists {
+    // A disabled user's request can't be approved: its ticket would be unusable.
+    if !user_is_enabled(db_conn, request.user_id).await? {
         return Err(WarpgateError::UserNotFound(request.user_id.to_string()));
     }
 
@@ -383,11 +398,13 @@ pub async fn activate_ticket_request(
     let max_uses = target.ticket_max_uses.or(policy.ticket_max_uses);
 
     // Looked up before minting, so a failure here cannot leave a ticket the user never receives.
-    let username = warpgate_db_entities::User::Entity::find_by_id(user_id)
+    let user = warpgate_db_entities::User::Entity::find_by_id(user_id)
         .one(db_conn)
-        .await?
-        .map(|user| user.username)
-        .unwrap_or_default();
+        .await?;
+    if user.as_ref().is_some_and(|user| user.disabled) {
+        return Err(ActivateTicketRequestError::NotFound);
+    }
+    let username = user.map(|user| user.username).unwrap_or_default();
 
     let txn = db_conn.begin().await?;
 

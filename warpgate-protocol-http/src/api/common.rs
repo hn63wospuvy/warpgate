@@ -120,13 +120,15 @@ const fn web_client_protocol(options: &TargetOptions) -> Option<Protocol> {
 ///
 /// Keyed by id, not username: a username is reusable, so a session issued to a
 /// since-deleted account must not resolve to a new account carrying the same name.
+/// A disabled account resolves to `None`, like a deleted one.
 pub async fn get_user(
     auth: &FullUserAuthorization,
     db: &DatabaseConnection,
 ) -> Result<Option<entities::User::Model>, WarpgateError> {
     Ok(entities::User::Entity::find_by_id(auth.user_id())
         .one(db)
-        .await?)
+        .await?
+        .filter(|user| !user.disabled))
 }
 
 /// The node holding a web-client session's live state. Web-client sessions

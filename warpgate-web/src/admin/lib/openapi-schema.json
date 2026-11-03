@@ -5495,6 +5495,10 @@
           },
           "description": {
             "type": "string"
+          },
+          "email": {
+            "type": "string",
+            "description": "Empty or absent means no email."
           }
         }
       },
@@ -8822,7 +8826,8 @@
         "required": [
           "id",
           "username",
-          "description"
+          "description",
+          "disabled"
         ],
         "properties": {
           "id": {
@@ -8851,6 +8856,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "email": {
+            "type": "string"
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "A disabled user cannot authenticate through any protocol."
           }
         }
       },
@@ -8879,6 +8891,14 @@
             "items": {
               "type": "string"
             }
+          },
+          "email": {
+            "type": "string",
+            "description": "Empty or absent clears the email."
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "Absent leaves the flag unchanged. Disabling a user ends all of their\nsessions; a disabled user cannot authenticate in any way."
           }
         }
       },

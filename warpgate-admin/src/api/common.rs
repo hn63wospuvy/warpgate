@@ -10,8 +10,8 @@ use warpgate_db_entities::{AdminRole, User};
 /// permission model from the DB. `has_admin_permission`, `is_user_admin` and the `/info` UI
 /// serialization all read the result instead of re-deriving it three different ways.
 ///
-/// An admin token holds every permission; a ticket, a bare cluster peer, or an unauthenticated
-/// caller holds none (a ticket is scoped to one target and must never confer admin rights).
+/// An admin token holds every permission; a ticket, a bare cluster peer, a disabled user or an
+/// unauthenticated caller holds none (a ticket is scoped to one target and must never confer admin rights).
 pub async fn admin_permission_set(
     ctx: &warpgate_common_http::AuthenticatedRequestContext,
 ) -> Result<AdminPermissionSet, WarpgateError> {
@@ -23,7 +23,11 @@ pub async fn admin_permission_set(
     };
 
     let db = &ctx.services().db;
-    let Some(user_model) = User::Entity::find_by_id(full.user_id()).one(db).await? else {
+    let Some(user_model) = User::Entity::find_by_id(full.user_id())
+        .one(db)
+        .await?
+        .filter(|user| !user.disabled)
+    else {
         return Ok(AdminPermissionSet::none());
     };
 
