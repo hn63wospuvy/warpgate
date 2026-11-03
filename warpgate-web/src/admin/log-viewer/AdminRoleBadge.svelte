@@ -1,14 +1,12 @@
 <script lang="ts">
-    import { faCog } from '@fortawesome/free-solid-svg-icons'
-    import { Badge } from '@sveltestrap/sveltestrap'
-    import Fa from 'svelte-fa'
-    import { link } from 'svelte-spa-router'
+    import RoleBadge from './RoleBadge.svelte'
 
-    export let id: string
-    export let name: string
+    interface Props {
+        id: string
+        name: string
+    }
+
+    let { id, name }: Props = $props()
 </script>
 
-<Badge color="info" class="d-flex align-items-center">
-    <Fa icon={faCog} class="me-2" />
-    <a href="/config/admin-roles/{id}" use:link>{name}</a>
-</Badge>
+<RoleBadge {id} {name} type="admin" />

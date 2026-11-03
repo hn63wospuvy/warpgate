@@ -1,14 +1,5 @@
 <script lang="ts">
-    import {
-        faAngleLeft,
-        faAngleRight,
-    } from '@fortawesome/free-solid-svg-icons'
-    import {
-        Pagination,
-        PaginationItem,
-        PaginationLink,
-    } from '@sveltestrap/sveltestrap'
-    import Fa from 'svelte-fa'
+    import { ChevronLeft, ChevronRight } from '@lucide/svelte'
 
     interface Props {
         page?: number
@@ -33,36 +24,86 @@
         return result
     })
 
-    function goto(e: Event, p: number) {
-        e.preventDefault()
-        page = p
-    }
+    const isLast = $derived((page + 1) * pageSize >= total)
 </script>
 
-<Pagination>
-    <PaginationItem disabled={page === 0}>
-        <PaginationLink on:click={e => goto(e, page - 1)} href="#">
-            <Fa icon={faAngleLeft} />
-        </PaginationLink>
-    </PaginationItem>
-    {#each pages as i (i)}
+<nav class="wg-pagination" aria-label="Pagination">
+    <button
+        type="button"
+        class="page"
+        disabled={page === 0}
+        aria-label="Previous page"
+        onclick={() => (page = page - 1)}
+    >
+        <ChevronLeft size={16} />
+    </button>
+    {#each pages as i, index (i ?? `gap-${index}`)}
         {#if i !== null}
-            <PaginationItem active={page === i}>
-                <PaginationLink on:click={e => goto(e, i)} href="#">
-                    {i + 1}
-                </PaginationLink>
-            </PaginationItem>
+            <button
+                type="button"
+                class="page"
+                class:active={page === i}
+                aria-current={page === i ? 'page' : undefined}
+                onclick={() => (page = i)}
+            >
+                {i + 1}
+            </button>
         {:else}
-            <PaginationItem disabled>
-                <PaginationLink on:click={e => goto(e, page)} href="#">
-                    ...
-                </PaginationLink>
-            </PaginationItem>
+            <span class="gap" aria-hidden="true">…</span>
         {/if}
     {/each}
-    <PaginationItem disabled={(page + 1) * pageSize >= total}>
-        <PaginationLink on:click={e => goto(e, page + 1)} href="#">
-            <Fa icon={faAngleRight} />
-        </PaginationLink>
-    </PaginationItem>
-</Pagination>
+    <button
+        type="button"
+        class="page"
+        disabled={isLast}
+        aria-label="Next page"
+        onclick={() => (page = page + 1)}
+    >
+        <ChevronRight size={16} />
+    </button>
+</nav>
+
+<style lang="scss">
+    .wg-pagination {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        margin: 4px 0 16px;
+    }
+
+    .page {
+        min-width: 34px;
+        height: 34px;
+        padding: 0 10px;
+        display: inline-grid;
+        place-items: center;
+        border-radius: var(--wg-radius-sm);
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--wg-muted);
+        font: 500 13px var(--wg-mono);
+        cursor: pointer;
+
+        &:hover:not(:disabled) {
+            background: var(--wg-surface2);
+            color: var(--wg-text);
+        }
+
+        &.active {
+            background: var(--wg-accent-soft);
+            color: var(--wg-accent-strong);
+            border-color: var(--wg-accent);
+        }
+
+        &:disabled {
+            opacity: 0.4;
+            cursor: default;
+        }
+    }
+
+    .gap {
+        padding: 0 4px;
+        color: var(--wg-muted);
+    }
+</style>

@@ -1,18 +1,21 @@
 <script lang="ts">
-    import { faCog } from '@fortawesome/free-solid-svg-icons'
-    import { Badge } from '@sveltestrap/sveltestrap'
-    import Fa from 'svelte-fa'
-    import { link } from 'svelte-spa-router'
+    import { ShieldCheck, UsersRound } from '@lucide/svelte'
+    import EntityChip from './EntityChip.svelte'
 
-    export let id: string
-    export let name: string
-    export let type: 'access' | 'admin' = 'access'
+    interface Props {
+        id: string
+        name: string
+        type?: 'access' | 'admin'
+    }
 
-    const path = type === 'admin' ? 'admin-roles' : 'access-roles'
-    const color = type === 'admin' ? 'info' : 'warning'
+    let { id, name, type = 'access' }: Props = $props()
+
+    const path = $derived(type === 'admin' ? 'admin-roles' : 'access-roles')
 </script>
 
-<Badge {color} class="d-flex align-items-center">
-    <Fa icon={faCog} class="me-2" />
-    <a href="/config/{path}/{id}" use:link>{name}</a>
-</Badge>
+<EntityChip
+    icon={type === 'admin' ? ShieldCheck : UsersRound}
+    tone={type}
+    {name}
+    href="#/config/{path}/{id}"
+/>

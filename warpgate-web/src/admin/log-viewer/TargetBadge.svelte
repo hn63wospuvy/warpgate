@@ -1,20 +1,21 @@
 <script lang="ts">
-    import { faComputer } from '@fortawesome/free-solid-svg-icons'
-    import { Badge } from '@sveltestrap/sveltestrap'
+    import { Server } from '@lucide/svelte'
     import { adminPermissions } from 'admin/lib/store'
-    import Fa from 'svelte-fa'
+    import EntityChip from './EntityChip.svelte'
 
-    export let id: string | undefined
-    export let name: string
+    interface Props {
+        id: string | undefined
+        name: string
+    }
+
+    let { id, name }: Props = $props()
 </script>
 
-<Badge
+<EntityChip
+    icon={Server}
+    tone="target"
+    {name}
     href={$adminPermissions.targetsEdit && id
         ? `#/config/targets/${id}`
         : undefined}
-    color="info"
-    class="d-flex align-items-center gap-2"
->
-    <Fa icon={faComputer} />
-    {name}
-</Badge>
+/>

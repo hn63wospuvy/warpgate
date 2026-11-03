@@ -1,20 +1,23 @@
 <script lang="ts">
     import {
-        faCircle as faCircleRegular,
-        faHand,
-        faUser,
-    } from '@fortawesome/free-regular-svg-icons'
-    import {
-        faComputer,
-        faPlay,
-        faTimes,
-    } from '@fortawesome/free-solid-svg-icons'
-    import { Alert, Badge, Tooltip } from '@sveltestrap/sveltestrap'
+        ArrowLeft,
+        ArrowLeftRight,
+        Hand,
+        List,
+        LogOut,
+        Monitor,
+        Play,
+        Plug,
+        Power,
+        Square,
+        Terminal,
+        UserRound,
+    } from '@lucide/svelte'
+    import { Alert } from '@sveltestrap/sveltestrap'
     import {
         ApprovalRequestStatus,
         api,
         type Recording,
-        type Target,
         type TargetSessionSnapshot,
         type UserSessionSnapshot,
     } from 'admin/lib/api'
@@ -27,16 +30,24 @@
     import { PROTOCOL_PROPERTIES } from 'common/protocols'
     import RelativeDate from 'common/RelativeDate.svelte'
     import {
+        type RecordingMetadata,
         recordingMetadataToFieldSet,
-        recordingTypeIcon,
         recordingTypeLabel,
     } from 'common/recordings'
-    import StickyActionBar from 'common/StickyActionBar.svelte'
-    import { formatDistance } from 'date-fns'
+    import KindBadge from 'common/ui/KindBadge.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
+    import { showToast } from 'common/ui/toast'
     import { onDestroy } from 'svelte'
-    import Fa from 'svelte-fa'
+    import { link } from 'svelte-spa-router'
     import firstBy from 'thenby'
     import LogViewer from '../log-viewer/LogViewer.svelte'
+    import {
+        displayedTargetSessions,
+        formatSpan,
+        recordingLink,
+        sessionDuration,
+        targetKind,
+    } from './sessionHelpers'
 
     interface Props {
         params: { id: string }
@@ -47,47 +58,83 @@
     let error: string | null = $state(null)
     let session: UserSessionSnapshot | null = $state(null)
     let recordings: Recording[] | null = $state(null)
+    let now = $state(new Date())
 
     async function load() {
         session = await api.getSession(params)
         session.targetSessions.sort(firstBy(x => x.started, 'desc'))
         recordings = await api.getSessionRecordings(params)
+        now = new Date()
     }
 
     async function close() {
         if (!session) return
-        api.closeSession(session)
-    }
-
-    function getTargetAddress(target: Target) {
-        let address = '<unknown>'
-        if (target.options.kind === 'Ssh') {
-            address = `${target.options.host}:${target.options?.port}`
-        }
-        if (target.options.kind === 'MySql') {
-            address = `${target.options.host}:${target.options?.port}`
-        }
-        if (target.options.kind === 'Postgres') {
-            address = `${target.options.host}:${target.options?.port}`
-        }
-        if (target.options.kind === 'Http') {
-            address = target.options.url
-        }
-        if (target.options.kind === 'Kubernetes') {
-            address = target.options.clusterUrl
-        }
-        if (target.options.kind === 'Vnc') {
-            address = `${target.options.host}:${target.options?.port}`
-        }
-        if (target.options.kind === 'Rdp') {
-            address = `${target.options.host}:${target.options?.port}`
-        }
-        return address
+        await api.closeSession(session)
+        showToast('Session ended')
     }
 
     function getRecordingsForSession(s: TargetSessionSnapshot) {
         return recordings?.filter(x => x.sessionId === s.id) ?? []
     }
+
+    function parseMetadata(recording: Recording): RecordingMetadata | null {
+        try {
+            return JSON.parse(recording.metadata)
+        } catch {
+            return null
+        }
+    }
+
+    function recordingIcon(recording: Recording) {
+        switch (parseMetadata(recording)?.type) {
+            case 'kubernetes-api':
+                return List
+            case 'kubernetes-exec':
+            case 'kubernetes-attach':
+            case 'ssh-shell':
+            case 'ssh-exec':
+                return Terminal
+            case 'ssh-direct-tcpip':
+            case 'ssh-direct-socket':
+            case 'ssh-forwarded-tcpip':
+            case 'ssh-forwarded-socket':
+                return ArrowLeftRight
+            case 'desktop':
+                return Monitor
+        }
+        return Square
+    }
+
+    const title = $derived.by(() => {
+        if (!session) {
+            return 'Session'
+        }
+        const target = session
+            ? displayedTargetSessions(session)[0]?.target?.name
+            : undefined
+        const user = session.username
+        if (user && target) {
+            return `${user} → ${target}`
+        }
+        return user ?? `${session.protocol} session`
+    })
+
+    const subtitle = $derived.by(() => {
+        if (!session) {
+            return undefined
+        }
+        const parts = [
+            `${session.protocol} session`,
+            `started ${session.started.toLocaleString()}`,
+            session.ended
+                ? `lasted ${sessionDuration(session)}`
+                : `live for ${sessionDuration(session, now)}`,
+        ]
+        if (session.nodeHostname) {
+            parts.push(`on ${session.nodeHostname}`)
+        }
+        return parts.join(' · ')
+    })
 
     load().catch(async e => {
         error = await stringifyError(e)
@@ -96,6 +143,32 @@
     const interval = setInterval(load, 1000)
     onDestroy(() => clearInterval(interval))
 </script>
+
+<PageHeader {title} {subtitle}>
+    {#snippet back()}
+        <a href="/status/sessions" use:link><ArrowLeft size={16} />Sessions</a>
+    {/snippet}
+    {#snippet actions()}
+        {#if session &&
+            !session.ended &&
+            $adminPermissions.sessionsTerminate &&
+            PROTOCOL_PROPERTIES[session.protocol]?.sessionsCanBeClosed}
+            <AsyncButton color="danger" click={close}>
+                <Power size={15} />
+                End session
+            </AsyncButton>
+        {/if}
+    {/snippet}
+    {#if session}
+        <div class="status-line">
+            {#if session.ended}
+                <span class="ended">Ended</span>
+            {:else}
+                <span class="live"><span class="dot wg-pulse"></span>Live</span>
+            {/if}
+        </div>
+    {/if}
+</PageHeader>
 
 {#if !session && !error}
     <DelayedSpinner />
@@ -106,212 +179,318 @@
 {/if}
 
 {#if session}
-    <div class="page-summary-bar">
-        <div class="flex-grow-1">
-            <h1>{session.protocol} session</h1>
-        </div>
-        <div class="text-muted ms-auto">
-            {#if session.ended}
-                {formatDistance(
-                    new Date(session.started),
-                    new Date(session.ended),
-                )}
-                long
-            {/if}
-            {#if session.nodeHostname}
-                · on {session.nodeHostname}
-            {/if}
-        </div>
-    </div>
-
-    <div class="list-group list-group-flush tree">
-        <div class="list-group-item">
-            <Fa fw icon={faComputer} />
-            <span class="text-muted">Connected from</span>
-            <span>{session.remoteAddress}</span>
-            <small class="text-muted ms-auto">
-                <RelativeDate date={session.started} />
-            </small>
+    <div class="timeline wg-surface">
+        <div class="row-item">
+            <div class="icon"><Plug size={16} /></div>
+            <div class="body">
+                <span class="label">Connected from</span>
+                <span class="mono">{session.remoteAddress}</span>
+            </div>
+            <span class="when"><RelativeDate date={session.started} /></span>
         </div>
 
-        <div class="list-group-item">
-            <Fa fw icon={faUser} />
-            {#if session.username}
-                <span class="text-muted">Authenticated as</span>
-
+        <div class="row-item">
+            <div class="icon"><UserRound size={16} /></div>
+            <div class="body">
                 {#if session.username}
+                    <span class="label">Authenticated as</span>
                     <UserBadge id={session.userId} name={session.username} />
                 {:else}
-                    Logging in
+                    <span class="label">
+                        {#if session.ended}
+                            Not authenticated
+                        {:else}
+                            Not authenticated yet
+                        {/if}
+                    </span>
                 {/if}
-            {:else}
-                <span class="text-muted">
-                    {#if session.ended}
-                        Not authenticated
-                    {:else}
-                        Not authenticated yet
-                    {/if}
-                </span>
-            {/if}
+            </div>
         </div>
 
         {#each session.adminApprovals as approval (approval)}
-            <div class="list-group-item">
-                {#if approval.status === ApprovalRequestStatus.Pending}
-                    <div class="blinking-live-icon">
-                        <Fa fw icon={faHand} class="text-success" />
-                    </div>
-                    <span class="text-muted">Requesting approval for</span>
-                {:else}
-                    <Fa fw icon={faHand} />
-                    {#if approval.status === ApprovalRequestStatus.Approved}
-                        <span class="text-muted">Approved for</span>
-                    {:else if approval.status ===
-                        ApprovalRequestStatus.Rejected}
-                        <span class="text-muted">Rejected for</span>
-                    {:else if approval.status ===
-                        ApprovalRequestStatus.TimedOut}
-                        <span class="text-muted">Request timed out for</span>
-                    {/if}
-                {/if}
-
-                <TargetBadge id={approval.targetId} name={approval.target} />
-
-                {#if approval.resolvedAt}
-                    {#if approval.resolvedByUsername}
-                        by
+            <div class="row-item">
+                <div
+                    class="icon"
+                    class:pending={approval.status ===
+                        ApprovalRequestStatus.Pending}
+                >
+                    <Hand size={16} />
+                </div>
+                <div class="body">
+                    <span class="label">
+                        {#if approval.status === ApprovalRequestStatus.Pending}
+                            Requesting approval for
+                        {:else if approval.status ===
+                            ApprovalRequestStatus.Approved}
+                            Approved for
+                        {:else if approval.status ===
+                            ApprovalRequestStatus.Rejected}
+                            Rejected for
+                        {:else if approval.status ===
+                            ApprovalRequestStatus.TimedOut}
+                            Request timed out for
+                        {/if}
+                    </span>
+                    <TargetBadge
+                        id={approval.targetId}
+                        name={approval.target}
+                    />
+                    {#if approval.resolvedAt && approval.resolvedByUsername}
+                        <span class="label">by</span>
                         <UserBadge
                             id={approval.resolvedByUserId}
                             name={approval.resolvedByUsername}
                         />
                     {/if}
-                    <small class="text-muted ms-auto">
+                </div>
+                {#if approval.resolvedAt}
+                    <span class="when">
                         <RelativeDate date={approval.resolvedAt} />
-                    </small>
+                    </span>
                 {/if}
             </div>
         {/each}
 
         {#each session.targetSessions as targetSession (targetSession.id)}
-            <div class="list-group-item">
-                {#if targetSession.ended}
-                    <Fa fw icon={faCircleRegular} />
-                {:else}
-                    <div class="blinking-live-icon">
-                        <Fa fw icon={faCircleRegular} class="text-success" />
-                    </div>
-                {/if}
-                <span class="text-muted">Connected to</span>
-                {#if targetSession.target}
-                    <TargetBadge
-                        id={targetSession.targetId}
-                        name={targetSession.target.name}
-                    />
-                {:else}
-                    a now deleted target
-                {/if}
-                {#if targetSession.nodeHostname}
-                    <small class="text-muted ms-auto">
-                        via {targetSession.nodeHostname}
-                    </small>
-                {/if}
+            {@const kind = targetKind(targetSession.target)}
+            <div class="row-item">
+                <div class="icon" class:live={!targetSession.ended}>
+                    <Monitor size={16} />
+                </div>
+                <div class="body">
+                    <span class="label">Connected to</span>
+                    {#if targetSession.target}
+                        <TargetBadge
+                            id={targetSession.targetId}
+                            name={targetSession.target.name}
+                        />
+                        {#if kind}
+                            <KindBadge {kind} />
+                        {/if}
+                    {:else}
+                        <span class="label">a now deleted target</span>
+                    {/if}
+                    {#if targetSession.ended}
+                        <span class="label">
+                            ·
+                            {formatSpan(
+                                targetSession.ended.getTime() -
+                                    targetSession.started.getTime(),
+                            )}
+                        </span>
+                    {/if}
+                </div>
+                <span class="when">
+                    {#if targetSession.nodeHostname}
+                        via {targetSession.nodeHostname} ·
+                    {/if}
+                    <RelativeDate date={targetSession.started} />
+                </span>
             </div>
 
             {#each getRecordingsForSession(
                 targetSession,
             ) as recording (recording.id)}
-                {@const metadata = JSON.parse(recording.metadata)}
-                <div class="list-group-item">
-                    <div class="indent">·</div>
-
-                    {#if session.ended || recording.ended}
-                        <Fa icon={faPlay} fw />
-                    {:else}
-                        <div class="blinking-live-icon">
-                            <Fa icon={faPlay} fw class="text-warning" />
-                        </div>
-                    {/if}
-
-                    <Badge
-                        href={$adminPermissions.recordingsView
-                            ? `#/status/recordings/${recording.id}`
-                            : undefined}
-                        color="warning"
-                        class="d-flex align-items-center"
-                    >
-                        <Fa icon={recordingTypeIcon(recording)} class="me-2" />
-                        {recordingTypeLabel(recording)}
-                    </Badge>
-
-                    <div class="meta-fields ms-2">
+                {@const metadata = parseMetadata(recording)}
+                {@const Icon = recordingIcon(recording)}
+                {@const isLive = !session.ended && !recording.ended}
+                {@const canView = $adminPermissions.recordingsView}
+                <svelte:element
+                    this={canView ? 'a' : 'div'}
+                    class="row-item recording"
+                    class:clickable={canView}
+                    href={canView
+                        ? `#${recordingLink(recording, session.id)}`
+                        : undefined}
+                >
+                    <div class="play-tile" class:live={isLive}>
+                        <Play size={15} />
+                    </div>
+                    <div class="body">
+                        <span class="rec-label">
+                            <Icon size={14} />
+                            {recordingTypeLabel(recording)}
+                        </span>
+                        {#if isLive}
+                            <span class="live-tag">
+                                <span class="dot wg-pulse"></span>Recording
+                            </span>
+                        {/if}
                         {#if metadata}
                             {#each recordingMetadataToFieldSet(
                                 metadata,
                             ) as item (item[0])}
-                                <small class="me-2">
-                                    <span class="text-muted"> {item[0]}: </span>
-                                    {item[1]}
-                                </small>
+                                <span class="field">
+                                    <span class="label">{item[0]}:</span>
+                                    <span class="mono">{item[1]}</span>
+                                </span>
                             {/each}
                         {/if}
                     </div>
-                    <small class="text-muted ms-auto">
+                    <span class="when">
                         <RelativeDate date={recording.started} />
-                    </small>
-                </div>
+                    </span>
+                </svelte:element>
             {/each}
         {/each}
 
         {#if session.ended && session.protocol !== 'HTTP'}
-            <div class="list-group-item">
-                <Fa fw icon={faTimes} />
-                <span class="text-muted">Disconnected</span>
-                <small class="text-muted ms-auto">
-                    <RelativeDate date={session.ended} />
-                </small>
+            <div class="row-item">
+                <div class="icon"><LogOut size={16} /></div>
+                <div class="body">
+                    <span class="label">Disconnected</span>
+                </div>
+                <span class="when"><RelativeDate date={session.ended} /></span>
             </div>
         {/if}
     </div>
 
-    <h3 class="mt-4">Log</h3>
+    <h2 class="section-title">Log</h2>
     <LogViewer
         filters={{
             sessionId: session.id,
         }}
     />
-
-    {#if !session.ended &&
-        PROTOCOL_PROPERTIES[session.protocol]?.sessionsCanBeClosed}
-        <StickyActionBar>
-            <AsyncButton color="warning" click={close}>
-                Close session now
-            </AsyncButton>
-        </StickyActionBar>
-    {/if}
 {/if}
 
 <style lang="scss">
-.tree {
-    .indent {
-        width: 20px;
-        text-align: center;
-        opacity: .5;
-    }
-
-    .list-group-item {
+    .status-line {
         display: flex;
+        gap: 8px;
+        font: 500 12px var(--wg-sans);
+    }
+
+    .live {
+        display: inline-flex;
         align-items: center;
-        gap: .5rem;
+        gap: 6px;
+        color: var(--wg-ok);
     }
-}
 
-.blinking-live-icon {
-    animation: blinker 1s linear infinite;
-}
-
-@keyframes blinker {
-    50% {
-        opacity: .25;
+    .ended {
+        color: var(--wg-muted);
     }
-}
+
+    .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 99px;
+        background: currentColor;
+        animation: wgpulse 1.6s infinite;
+    }
+
+    .timeline {
+        overflow: hidden;
+        margin-bottom: 2rem;
+    }
+
+    .row-item {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 14px;
+        padding: 12px 18px;
+        border-bottom: 1px solid var(--wg-line);
+        color: var(--wg-text);
+        text-decoration: none !important;
+
+        &:last-child {
+            border-bottom: 0;
+        }
+
+        &.recording {
+            padding-left: 34px;
+        }
+
+        &.clickable:hover {
+            background: var(--wg-surface2);
+        }
+    }
+
+    .icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        background: var(--wg-surface2);
+        color: var(--wg-muted);
+        display: grid;
+        place-items: center;
+        flex: none;
+
+        &.live {
+            color: var(--wg-ok);
+        }
+
+        &.pending {
+            color: var(--wg-warn);
+            background: var(--wg-warn-soft);
+            animation: wgpulse 1.6s infinite;
+        }
+    }
+
+    .play-tile {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        background: var(--wg-accent-soft);
+        color: var(--wg-accent-strong);
+        display: grid;
+        place-items: center;
+        flex: none;
+
+        &.live {
+            animation: wgpulse 1.6s infinite;
+        }
+    }
+
+    .body {
+        flex: 1 1 240px;
+        min-width: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        font-size: 14px;
+    }
+
+    .label {
+        color: var(--wg-muted);
+    }
+
+    .mono {
+        font-family: var(--wg-mono);
+        font-size: 13px;
+        overflow-wrap: anywhere;
+    }
+
+    .rec-label {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 500;
+    }
+
+    .live-tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--wg-ok);
+        font: 500 12px var(--wg-sans);
+    }
+
+    .field {
+        font-size: 13px;
+    }
+
+    .when {
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--wg-muted);
+        white-space: nowrap;
+    }
+
+    .section-title {
+        font: 600 18px var(--wg-sans);
+        margin: 0 0 12px;
+    }
 </style>

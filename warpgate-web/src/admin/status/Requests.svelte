@@ -1,9 +1,5 @@
 <script lang="ts">
-    import {
-        faComputer,
-        faEllipsisVertical,
-        faTicket,
-    } from '@fortawesome/free-solid-svg-icons'
+    import { EllipsisVertical, Monitor, Ticket } from '@lucide/svelte'
     import {
         Alert,
         Button,
@@ -34,7 +30,7 @@
     import EmptyState from 'common/EmptyState.svelte'
     import { errorStatus, stringifyError } from 'common/errors'
     import RelativeDate from 'common/RelativeDate.svelte'
-    import Fa from 'svelte-fa'
+    import PageHeader from 'common/ui/PageHeader.svelte'
 
     // One inbox entry, whichever kind of request produced it. `at` is the
     // shared sort key so both kinds interleave chronologically, and `key`
@@ -183,9 +179,10 @@
     }
 </script>
 
-<div class="page-summary-bar">
-    <h1>requests</h1>
-</div>
+<PageHeader
+    title="Approval requests"
+    subtitle="People waiting for you to approve a session or grant a ticket."
+/>
 
 {#if !canSeeSessions && !canManageTickets}
     <Alert color="warning">You have no permission to view requests.</Alert>
@@ -201,12 +198,14 @@
             <EmptyState title="Nothing right now" />
         {/if}
 
-        <div class="list-group list-group-flush">
+        <div class="requests wg-surface" hidden={!entries.length}>
             {#each entries as entry (entry.key)}
-                <div class="list-group-item d-flex align-items-center gap-4">
+                <div class="request">
                     {#if entry.kind === 'session'}
-                        <Fa icon={faComputer} fw />
-                        <div>
+                        <div class="tile" aria-hidden="true">
+                            <Monitor size={17} />
+                        </div>
+                        <div class="text">
                             <div>
                                 <strong>{entry.session.username}</strong>
                                 <span class="text-muted">
@@ -214,16 +213,18 @@
                                 </span>
                                 <strong>{entry.session.target}</strong>
                             </div>
-                            <div class="small text-muted">
+                            <div class="meta">
                                 {#if entry.session.address}
-                                    {entry.session.address}
+                                    <span class="mono"
+                                        >{entry.session.address}</span
+                                    >
                                     ·
                                 {/if}
                                 <RelativeDate date={entry.session.started} />
                             </div>
                         </div>
 
-                        <div class="ms-auto d-flex align-items-center">
+                        <div class="actions">
                             <ButtonGroup>
                                 {#if entry.session.cachingGraceSeconds}
                                     <AsyncButton
@@ -244,7 +245,7 @@
                                             color="success"
                                             class="px-3"
                                         >
-                                            <Fa icon={faEllipsisVertical} />
+                                            <EllipsisVertical size={15} />
                                         </DropdownToggle>
 
                                         <DropdownMenu end>
@@ -284,17 +285,19 @@
                                         Approve
                                     </AsyncButton>
                                 {/if}
-                                <AsyncButton
-                                    color="danger"
-                                    click={() => rejectSession(entry.session)}
-                                >
-                                    Reject
-                                </AsyncButton>
                             </ButtonGroup>
+                            <AsyncButton
+                                color="danger"
+                                click={() => rejectSession(entry.session)}
+                            >
+                                Reject
+                            </AsyncButton>
                         </div>
                     {:else}
-                        <Fa icon={faTicket} fw />
-                        <div>
+                        <div class="tile ticket" aria-hidden="true">
+                            <Ticket size={17} />
+                        </div>
+                        <div class="text">
                             <div>
                                 <strong>
                                     {entry.ticket.username ??
@@ -308,7 +311,7 @@
                                         entry.ticket.targetId}
                                 </strong>
                             </div>
-                            <div class="small text-muted">
+                            <div class="meta">
                                 {#if entry.ticket.requestedDurationSeconds}
                                     valid for
                                     {formatDurationAsHumantime(
@@ -318,12 +321,14 @@
                                 {/if}
                                 <RelativeDate date={entry.ticket.created} />
                                 {#if entry.ticket.description}
-                                    <div>{entry.ticket.description}</div>
+                                    <div class="description">
+                                        {entry.ticket.description}
+                                    </div>
                                 {/if}
                             </div>
                         </div>
 
-                        <ButtonGroup class="ms-auto">
+                        <div class="actions">
                             <AsyncButton
                                 color="success"
                                 click={() => approveTicket(entry.ticket)}
@@ -340,7 +345,7 @@
                             >
                                 Reject
                             </Button>
-                        </ButtonGroup>
+                        </div>
                     {/if}
                 </div>
             {/each}
@@ -392,3 +397,73 @@
         </Button>
     </ModalFooter>
 </Modal>
+
+<style lang="scss">
+    .requests {
+        overflow: hidden;
+    }
+
+    .request {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 16px;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--wg-line);
+
+        &:last-child {
+            border-bottom: 0;
+        }
+    }
+
+    .tile {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        background: var(--wg-warn-soft);
+        color: var(--wg-warn);
+        display: grid;
+        place-items: center;
+        flex: none;
+
+        &.ticket {
+            background: var(--wg-accent-soft);
+            color: var(--wg-accent-strong);
+        }
+    }
+
+    .text {
+        flex: 1 1 260px;
+        min-width: 0;
+        font-size: 15px;
+
+        strong {
+            font-weight: 600;
+            overflow-wrap: anywhere;
+        }
+    }
+
+    .meta {
+        font-size: 13px;
+        color: var(--wg-muted);
+        margin-top: 3px;
+    }
+
+    .description {
+        margin-top: 4px;
+        color: var(--wg-text);
+        white-space: pre-wrap;
+    }
+
+    .mono {
+        font-family: var(--wg-mono);
+    }
+
+    .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-left: auto;
+    }
+</style>

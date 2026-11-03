@@ -1,15 +1,17 @@
 <script lang="ts">
-    import { faPlay } from '@fortawesome/free-solid-svg-icons'
+    import { Play } from '@lucide/svelte'
     import { Spinner } from '@sveltestrap/sveltestrap'
     import { Terminal } from '@xterm/xterm'
     import type { Recording } from 'admin/lib/api'
     import { onDestroy, onMount } from 'svelte'
-    import Fa from 'svelte-fa'
     import PlayerToolbar from './PlayerToolbar.svelte'
     import { PlaybackController } from './playbackController'
     import { type Keyframe, RangeStream } from './rangeStream'
 
     export let recording: Recording
+    // Current playback position in seconds, for parents that follow along (e.g. a
+    // command list). Output only.
+    export let currentTime = 0
 
     // The first generation whose terminal recordings carry an `index.ndjson` sidecar.
     const INDEXED_GENERATION = 3
@@ -55,28 +57,37 @@
         'brightWhite',
     ]
 
+    // The player chrome stays dark in both UI themes (the `--wg-term-*` tokens).
+    function cssToken(name: string, fallback: string): string {
+        const value = getComputedStyle(document.documentElement)
+            .getPropertyValue(name)
+            .trim()
+        return value || fallback
+    }
+
     const theme: Record<string, string> = {
-        foreground: '#ffcb83',
-        background: '#262626',
-        cursor: '#fc531d',
+        foreground: cssToken('--wg-term-fg', '#cfd3cc'),
+        background: cssToken('--wg-term-bg', '#0c0e0f'),
+        cursor: cssToken('--wg-term-accent', '#7fd1b9'),
+        selectionBackground: 'rgba(127, 209, 185, 0.3)',
     }
     const colors = [
-        '#000000',
-        '#c13900',
-        '#a4a900',
-        '#caaf00',
-        '#bd6d00',
-        '#fc5e00',
-        '#f79500',
-        '#ffc88a',
-        '#6a4f2a',
-        '#ff8c68',
-        '#f6ff40',
-        '#ffe36e',
-        '#ffbe55',
-        '#fc874f',
-        '#c69752',
-        '#fafaff',
+        '#1b1f22',
+        '#e5786d',
+        '#8fcf8a',
+        '#e6c26e',
+        '#7aa7e0',
+        '#c49be0',
+        '#7fd1b9',
+        '#cfd3cc',
+        '#5b6166',
+        '#f0948a',
+        '#a8e0a3',
+        '#f0d690',
+        '#9cc0f0',
+        '#d8b6ef',
+        '#a3e3d0',
+        '#f4f5f2',
     ]
     for (let i = 0; i < COLOR_NAMES.length; i++) {
         // biome-ignore lint/style/noNonNullAssertion: x
@@ -155,8 +166,15 @@
         },
     )
 
-    const { mode, timestamp, duration, seekPercent, sessionIsLive } = player
+    const { mode, timestamp, duration, seekPercent, sessionIsLive, speed } =
+        player
     $: seekInputValue = $seekPercent
+    $: currentTime = $timestamp
+
+    /** Seek to `time` seconds, keeping the play/pause state */
+    export function jumpTo(time: number) {
+        player.jumpTo(time)
+    }
 
     onDestroy(() => {
         player.destroy()
@@ -170,6 +188,10 @@
 
         term.open(containerElement)
         term.options.theme = theme
+        term.options.fontFamily = cssToken(
+            '--wg-mono',
+            'ui-monospace, monospace',
+        )
         term.options.scrollback = 100
 
         fitSize()
@@ -322,27 +344,24 @@
     }
 </script>
 
-<div
-    class="root"
-    bind:this={rootElement}
-    style="background: {theme.background}"
->
+<div class="root" bind:this={rootElement}>
     {#if loading}
-        <Spinner color="primary" />
+        <Spinner color="light" />
     {/if}
 
     {#if !loading && $mode === 'paused'}
         <button
             type="button"
             class="pause-overlay"
+            aria-label="Play"
             on:click={() => player.togglePlaying()}
         >
-            <Fa icon={faPlay} size="2x" fw />
+            <Play size={22} fill="currentColor" />
         </button>
     {/if}
 
-    <!-- svelte-ignore a11y-no-noninteractive-element-interactions -->
-    <!-- svelte-ignore a11y-click-events-have-key-events -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
         class="container"
         class:invisible={loading}
@@ -354,6 +373,9 @@
     <PlayerToolbar
         playing={$mode !== 'paused'}
         timestamp={$timestamp}
+        duration={$duration}
+        speed={$speed}
+        onSpeed={s => player.setSpeed(s)}
         bind:seekInputValue
         hidden={loading}
         isLive={$sessionIsLive === true}
@@ -369,18 +391,20 @@
     @import "../../../node_modules/@xterm/xterm/css/xterm.css";
 
     .root {
-        border-radius: 5px;
+        border-radius: var(--wg-radius-lg);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        background: var(--wg-term-bg);
         overflow: hidden;
         position: relative;
         contain: content;
         display: flex;
         flex-direction: column;
         flex: 1 0 0;
-        min-height: 300px;
+        min-height: 380px;
     }
 
     .container {
-        padding: 5px;
+        padding: 16px 18px;
         margin: auto;
         min-height: 0;
         flex-grow: 1;
@@ -395,25 +419,33 @@
     }
 
     :global(.xterm-viewport) {
-        background: none;
+        background: none !important;
     }
 
-    :global(.spinner-border), .pause-overlay {
-        appearance: none;
-        -webkit-appearance: none;
-        background: none;
-        border: none;
-
+    .root > :global(.spinner-border), .pause-overlay {
         position: absolute;
         left: 50%;
-        top: 50%;
-        margin: -12px 0 0 -12px;
+        top: calc(50% - 31px);
         z-index: 1;
     }
 
+    .root > :global(.spinner-border) {
+        margin: -12px 0 0 -12px;
+        color: var(--wg-term-accent);
+    }
+
     .pause-overlay {
-        width: 24px;
-        text-align: center;
-        color: white;
+        appearance: none;
+        width: 56px;
+        height: 56px;
+        margin: -28px 0 0 -28px;
+        border: 0;
+        border-radius: 99px;
+        display: grid;
+        place-items: center;
+        background: rgba(127, 209, 185, 0.9);
+        color: #06201b;
+        box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.6);
+        cursor: pointer;
     }
 </style>
