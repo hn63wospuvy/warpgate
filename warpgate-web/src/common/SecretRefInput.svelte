@@ -322,6 +322,8 @@
                     {i ? ', ' : ''}
                     {#if usage.kind === 'Target'}
                         <a href="#/config/targets/{usage.id}">{usage.name}</a>
+                    {:else if usage.kind === 'AiProvider'}
+                        <a href="#/config/ai">AI provider {usage.name}</a>
                     {:else}
                         <a href="#/config/ssh">SSH client key {usage.label}</a>
                     {/if}

@@ -11,6 +11,7 @@ import {
     Settings2,
     ShieldAlert,
     SlidersHorizontal,
+    Sparkles,
     Ticket,
     UserRound,
     Users,
@@ -194,6 +195,15 @@ export function buildNav(info: Info | undefined): NavItem[] {
                 label: 'Secret backends',
                 icon: Vault,
                 route: '/config/secret-backends',
+            },
+            'settings',
+        )
+        admin(
+            {
+                id: 'aiAssistant',
+                label: 'AI assistant',
+                icon: Sparkles,
+                route: '/config/ai',
             },
             'settings',
         )
