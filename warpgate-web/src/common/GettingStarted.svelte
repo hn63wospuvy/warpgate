@@ -1,15 +1,13 @@
 <script lang="ts">
-    import { faCircle } from '@fortawesome/free-regular-svg-icons'
-    import {
-        faCircleCheck,
-        faExternalLink,
-    } from '@fortawesome/free-solid-svg-icons'
-    import { ListGroup } from '@sveltestrap/sveltestrap'
+    import { Circle, CircleCheck, ExternalLink, X } from '@lucide/svelte'
     import { api, type SetupState } from 'gateway/lib/api'
     import { reloadServerInfo } from 'gateway/lib/store'
-    import Fa from 'svelte-fa'
 
-    export let setupState: SetupState
+    interface Props {
+        setupState: SetupState
+    }
+
+    const { setupState }: Props = $props()
 
     async function dismiss() {
         await api.dismissTutorial()
@@ -17,75 +15,139 @@
     }
 </script>
 
-<div class="getting-started-help border-secondary">
-    <div class="d-flex align-items-center mb-3">
-        <h2 class="mb-0">getting started</h2>
-        <button
-            type="button"
-            class="btn btn-link ms-auto p-0 text-muted"
-            onclick={dismiss}
-        >
+<section class="getting-started">
+    <div class="head">
+        <div class="title">
+            <h2>Getting started</h2>
+            <p>A few steps to make Warpgate useful for your team.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" onclick={dismiss}>
+            <X size={14} />
             Dismiss
         </button>
     </div>
 
-    <ListGroup flush>
-        <a
-            href="https://warpgate.null.page/docs/?utm_source=app&utm_content=getting-started"
-            target="_blank"
-            class="list-group-item list-group-item-action d-flex align-items-center"
-        >
-            <Fa icon={faCircle} />
-            <div class="item-text me-auto">
-                <div>Check out the documentation</div>
-            </div>
-            <Fa icon={faExternalLink} />
-        </a>
+    <a
+        class="step"
+        href="https://warpgate.null.page/docs/?utm_source=app&utm_content=getting-started"
+        target="_blank"
+        rel="noopener"
+    >
+        <span class="check"><Circle size={18} /></span>
+        <span class="text">
+            <span class="t1">Check out the documentation</span>
+        </span>
+        <ExternalLink size={16} class="trailing" />
+    </a>
 
-        <a
-            href="/@warpgate/admin#/config/targets/create"
-            class="list-group-item list-group-item-action d-flex align-items-center"
-        >
-            <Fa icon={setupState.hasTargets ? faCircleCheck : faCircle} />
-            <div class="item-text">
-                <div>Add a target</div>
-                <small>
-                    Targets are the servers and services that your users will
-                    connect to through Warpgate
-                </small>
-            </div>
-        </a>
+    <a class="step" href="/@warpgate/admin#/config/targets/create">
+        <span class="check" class:done={setupState.hasTargets}>
+            {#if setupState.hasTargets}
+                <CircleCheck size={18} />
+            {:else}
+                <Circle size={18} />
+            {/if}
+        </span>
+        <span class="text">
+            <span class="t1">Add a target</span>
+            <span class="t2">
+                Targets are the servers and services that your users will
+                connect to through Warpgate
+            </span>
+        </span>
+    </a>
 
-        <a
-            href="/@warpgate/admin#/config/users/create"
-            class="list-group-item list-group-item-action d-flex align-items-center"
-        >
-            <Fa icon={setupState.hasUsers ? faCircleCheck : faCircle} />
-            <div class="item-text">
-                <div>Add a non-admin user</div>
-                <small>
-                    Create separate non-admin user accounts for your users
-                </small>
-            </div>
-        </a>
-    </ListGroup>
-</div>
+    <a class="step" href="/@warpgate/admin#/config/users/create">
+        <span class="check" class:done={setupState.hasUsers}>
+            {#if setupState.hasUsers}
+                <CircleCheck size={18} />
+            {:else}
+                <Circle size={18} />
+            {/if}
+        </span>
+        <span class="text">
+            <span class="t1">Add a non-admin user</span>
+            <span class="t2">
+                Create separate non-admin user accounts for your users
+            </span>
+        </span>
+    </a>
+</section>
 
 <style lang="scss">
-    .getting-started-help {
-        margin-bottom: 3rem;
-        border: 1px solid transparent;
-        padding: 1.5rem 0.5rem;
-        border-radius: 20px;
-        padding: 25px 30px;
+    .getting-started {
+        background: var(--wg-surface);
+        border: 1px solid var(--wg-line);
+        border-radius: var(--wg-radius-lg);
+        overflow: hidden;
+        margin-bottom: 24px;
+    }
+
+    .head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        padding: 18px 20px;
+    }
+
+    .title {
+        flex: 1 1 220px;
 
         h2 {
-            font-family: 'Poppins';
-            font-weight: 700;
+            margin: 0;
+            font: 600 15px var(--wg-sans);
         }
 
-        .item-text {
-            margin-left: 1rem;
+        p {
+            margin: 0;
+            font-size: 13px;
+            color: var(--wg-muted);
         }
+    }
+
+    .step {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 14px 20px;
+        border-top: 1px solid var(--wg-line);
+        color: var(--wg-text);
+        text-decoration: none !important;
+
+        &:hover {
+            background: var(--wg-surface2);
+        }
+
+        :global(.trailing) {
+            color: var(--wg-muted);
+            flex: none;
+        }
+    }
+
+    .check {
+        color: var(--wg-muted);
+        display: grid;
+        flex: none;
+
+        &.done {
+            color: var(--wg-ok);
+        }
+    }
+
+    .text {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .t1 {
+        display: block;
+        font: 600 14px var(--wg-sans);
+    }
+
+    .t2 {
+        display: block;
+        font-size: 13px;
+        color: var(--wg-muted);
     }
 </style>

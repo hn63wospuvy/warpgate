@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { faCertificate, faPlus } from '@fortawesome/free-solid-svg-icons'
+    import { FileBadge, Plus } from '@lucide/svelte'
     import {
         Alert,
         Badge,
@@ -10,7 +10,6 @@
     } from '@sveltestrap/sveltestrap'
     import CertificateCredentialModal from 'admin/CertificateCredentialModal.svelte'
     import CollapsibleBlock from 'common/CollapsibleBlock.svelte'
-    import CopyableTextArea from 'common/CopyableTextArea.svelte'
     import {
         makeCommonSelectorUsername,
         makeExampleKubectlCommand,
@@ -39,7 +38,7 @@
         getCertificateKey,
     } from 'gateway/lib/certificateStore'
     import { serverInfo } from 'gateway/lib/store'
-    import Fa from 'svelte-fa'
+    import CommandBlock from 'gateway/targets/CommandBlock.svelte'
     import DelayedSpinner from './DelayedSpinner.svelte'
     import InfoBox from './InfoBox.svelte'
 
@@ -206,334 +205,375 @@
     }
 </script>
 
-{#if targetKind === TargetKind.Ssh}
-    <CopyableTextArea
-        label="Example SSH command"
-        value={makeExampleSSHCommand(opts)}
-    />
-    <CollapsibleBlock
-        label="Advanced"
-        persistKey="connectionInstructionsAdvancedOpen"
-    >
-        <div class="mt-3">
-            <CopyableTextArea
-                label="Example SCP command"
-                value={makeExampleSCPCommand(opts)}
-            />
-            <CopyableTextArea
-                label="SSH endpoint"
-                value={protocolEndpoint('ssh')}
-            />
-            <CopyableTextArea
-                label="SSH username"
-                value={commonSelectorUsername}
-            />
-        </div>
-    </CollapsibleBlock>
-{/if}
-
-{#if targetKind === TargetKind.Http}
-    <CopyableTextArea
-        label="Access URL"
-        value={targetName ? makeTargetURL(opts) : ''}
-    />
-
-    {#if ticketSecret}
-        Alternatively, set the <code>Authorization</code> header when accessing
-        the URL:
-        <CopyableTextArea label="Authorization header" value={authHeader} />
-    {/if}
-{/if}
-
-{#if targetKind === TargetKind.MySql}
-    <CopyableTextArea
-        label="Example MySQL command"
-        value={makeExampleMySQLCommand(opts)}
-    />
-    <CollapsibleBlock
-        label="Advanced"
-        persistKey="connectionInstructionsAdvancedOpen"
-    >
-        <div class="mt-3">
-            <CopyableTextArea
-                label="Example database URL"
-                value={makeExampleMySQLURI(opts)}
-            />
-            <CopyableTextArea
-                label="MySQL endpoint"
-                value={protocolEndpoint('mysql')}
-            />
-            <CopyableTextArea
-                label="MySQL username"
-                value={makeMySQLUsername(opts)}
-            />
-        </div>
-    </CollapsibleBlock>
-
-    <Alert color="info" class="mt-3">
-        Make sure you've set your client to require TLS and allowed cleartext
-        password authentication.
-    </Alert>
-{/if}
-
-{#if targetKind === TargetKind.Postgres}
-    <CopyableTextArea
-        label="Example PostgreSQL command"
-        value={makeExamplePostgreSQLCommand(opts)}
-    />
-    <CollapsibleBlock
-        label="Advanced"
-        persistKey="connectionInstructionsAdvancedOpen"
-    >
-        <div class="mt-3">
-            <CopyableTextArea
-                label="Example database URL"
-                value={makeExamplePostgreSQLURI(opts)}
-            />
-            <CopyableTextArea
-                label="PostgreSQL endpoint"
-                value={protocolEndpoint('postgres')}
-            />
-            <CopyableTextArea
-                label="PostgreSQL username"
-                value={makePostgreSQLUsername(opts)}
-            />
-        </div>
-    </CollapsibleBlock>
-
-    <Alert color="info" class="mt-3">
-        Make sure you've set your client to require TLS and allowed cleartext
-        password authentication.
-    </Alert>
-{/if}
-
-{#if targetKind === TargetKind.Kubernetes && ticketSecret}
-    <CopyableTextArea label="Kubeconfig file" value={kubeconfig} />
-    <CopyableTextArea
-        label="Example kubectl command"
-        value={exampleKubectlCommand}
-    />
-    <InfoBox class="mb-3">
-        The ticket already specifies the target and no other credentials are
-        needed. One ticket use opens a session that is shared by requests
-        matching the same source IP and the same Warpgate node for the
-        Kubernetes session lifetime. In a round-robin cluster, at least as many
-        uses are needed as there are nodes in the cluster.
-    </InfoBox>
-{/if}
-
-{#if targetKind === TargetKind.Kubernetes && !ticketSecret}
-    {#if k8sOidcConfigs.length > 0}
-        <ul class="nav nav-pills mb-3">
-            <li class="nav-item">
-                <button
-                    type="button"
-                    class="nav-link {kubeconfigMode === 'oidc' ? 'active' : ''}"
-                    onclick={() => (kubeconfigMode = 'oidc')}
-                >
-                    OIDC with kubelogin
-                </button>
-            </li>
-            <li class="nav-item">
-                <button
-                    type="button"
-                    class="nav-link {kubeconfigMode === 'certificate'
-                        ? 'active'
-                        : ''}"
-                    onclick={() => (kubeconfigMode = 'certificate')}
-                >
-                    Certificate authentication
-                </button>
-            </li>
-        </ul>
+<div class="connection-instructions">
+    {#if targetKind === TargetKind.Ssh}
+        <CommandBlock
+            label="Example SSH command"
+            value={makeExampleSSHCommand(opts)}
+            hint={ticketSecret
+                ? undefined
+                : 'Sign in with your SSH key or Warpgate password.'}
+        />
+        <CollapsibleBlock
+            label="Advanced"
+            persistKey="connectionInstructionsAdvancedOpen"
+        >
+            <div class="advanced">
+                <CommandBlock
+                    label="Example SCP command"
+                    value={makeExampleSCPCommand(opts)}
+                />
+                <CommandBlock
+                    label="SSH endpoint"
+                    value={protocolEndpoint('ssh')}
+                />
+                <CommandBlock
+                    label="SSH username"
+                    value={commonSelectorUsername}
+                />
+            </div>
+        </CollapsibleBlock>
     {/if}
 
-    {#if kubeconfigMode === 'oidc' && k8sOidcConfigs.length > 0}
-        {#if k8sOidcConfigs.length > 1}
-            <label class="form-label" for="oidc-provider-select">
-                SSO provider
-            </label>
-            <select
-                id="oidc-provider-select"
-                class="form-select mb-3"
-                bind:value={selectedOidcProvider}
-            >
-                {#each k8sOidcConfigs as c (c.name)}
-                    <option value={c.name}>{c.label}</option>
-                {/each}
-            </select>
+    {#if targetKind === TargetKind.Http}
+        <CommandBlock
+            label="Access URL"
+            value={targetName ? makeTargetURL(opts) : ''}
+        />
+
+        {#if ticketSecret}
+            Alternatively, set the <code>Authorization</code> header when
+            accessing the URL:
+            <CommandBlock label="Authorization header" value={authHeader} />
         {/if}
-        <CopyableTextArea label="Kubeconfig file" value={oidcKubeconfig} />
-        <div class="text-muted small mb-3">
-            Requires the
-            <a
-                href="https://github.com/int128/kubelogin"
-                target="_blank"
-                rel="noreferrer noopener"
-            >
-                kubelogin
-            </a>
-            (oidc-login) kubectl plugin.
-        </div>
     {/if}
 
-    {#if kubeconfigMode === 'certificate' || k8sOidcConfigs.length === 0}
-        <div class="row">
-            <div class="col-12 col-lg">
-                <!-- svelte-ignore a11y_label_has_associated_control -->
-                {#if !ticketSecret}
-                    {#if certificates.length > 0}
-                        <label class="form-label">Choose a certificate</label>
-                    {/if}
-                    {#if certLoading}
-                        <DelayedSpinner />
-                    {:else}
-                        <ListGroup flush class="mb-2">
-                            {#each certificates as cert (cert.credential.id)}
-                                <ListGroupItem
-                                    tag="a"
-                                    href="#"
-                                    action
-                                    class="list-group-item list-group-item-action d-flex align-items-center gap-3"
-                                    active={cert.credential.id ===
-                                        selectedCertId}
-                                    onclick={e => {
-                                        e.preventDefault()
-                                        selectCertificate(cert.credential.id)
+    {#if targetKind === TargetKind.MySql}
+        <CommandBlock
+            label="Example MySQL command"
+            value={makeExampleMySQLCommand(opts)}
+            hint={ticketSecret
+                ? undefined
+                : 'When asked for a password, use your Warpgate password.'}
+        />
+        <CollapsibleBlock
+            label="Advanced"
+            persistKey="connectionInstructionsAdvancedOpen"
+        >
+            <div class="advanced">
+                <CommandBlock
+                    label="Example database URL"
+                    value={makeExampleMySQLURI(opts)}
+                />
+                <CommandBlock
+                    label="MySQL endpoint"
+                    value={protocolEndpoint('mysql')}
+                />
+                <CommandBlock
+                    label="MySQL username"
+                    value={makeMySQLUsername(opts)}
+                />
+            </div>
+        </CollapsibleBlock>
+
+        <Alert color="info" class="m-0" fade={false}>
+            Make sure you've set your client to require TLS and allowed
+            cleartext password authentication.
+        </Alert>
+    {/if}
+
+    {#if targetKind === TargetKind.Postgres}
+        <CommandBlock
+            label="Example PostgreSQL command"
+            value={makeExamplePostgreSQLCommand(opts)}
+            hint={ticketSecret
+                ? undefined
+                : 'When asked for a password, use your Warpgate password.'}
+        />
+        <CollapsibleBlock
+            label="Advanced"
+            persistKey="connectionInstructionsAdvancedOpen"
+        >
+            <div class="advanced">
+                <CommandBlock
+                    label="Example database URL"
+                    value={makeExamplePostgreSQLURI(opts)}
+                />
+                <CommandBlock
+                    label="PostgreSQL endpoint"
+                    value={protocolEndpoint('postgres')}
+                />
+                <CommandBlock
+                    label="PostgreSQL username"
+                    value={makePostgreSQLUsername(opts)}
+                />
+            </div>
+        </CollapsibleBlock>
+
+        <Alert color="info" class="m-0" fade={false}>
+            Make sure you've set your client to require TLS and allowed
+            cleartext password authentication.
+        </Alert>
+    {/if}
+
+    {#if targetKind === TargetKind.Kubernetes && ticketSecret}
+        <CommandBlock multiline label="Kubeconfig file" value={kubeconfig} />
+        <CommandBlock
+            label="Example kubectl command"
+            value={exampleKubectlCommand}
+        />
+        <InfoBox class="m-0">
+            The ticket already specifies the target and no other credentials are
+            needed. One ticket use opens a session that is shared by requests
+            matching the same source IP and the same Warpgate node for the
+            Kubernetes session lifetime. In a round-robin cluster, at least as
+            many uses are needed as there are nodes in the cluster.
+        </InfoBox>
+    {/if}
+
+    {#if targetKind === TargetKind.Kubernetes && !ticketSecret}
+        {#if k8sOidcConfigs.length > 0}
+            <ul class="nav nav-pills">
+                <li class="nav-item">
+                    <button
+                        type="button"
+                        class="nav-link {kubeconfigMode === 'oidc'
+                            ? 'active'
+                            : ''}"
+                        onclick={() => (kubeconfigMode = 'oidc')}
+                    >
+                        OIDC with kubelogin
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button
+                        type="button"
+                        class="nav-link {kubeconfigMode === 'certificate'
+                            ? 'active'
+                            : ''}"
+                        onclick={() => (kubeconfigMode = 'certificate')}
+                    >
+                        Certificate authentication
+                    </button>
+                </li>
+            </ul>
+        {/if}
+
+        {#if kubeconfigMode === 'oidc' && k8sOidcConfigs.length > 0}
+            {#if k8sOidcConfigs.length > 1}
+                <label class="form-label" for="oidc-provider-select">
+                    SSO provider
+                </label>
+                <select
+                    id="oidc-provider-select"
+                    class="form-select"
+                    bind:value={selectedOidcProvider}
+                >
+                    {#each k8sOidcConfigs as c (c.name)}
+                        <option value={c.name}>{c.label}</option>
+                    {/each}
+                </select>
+            {/if}
+            <CommandBlock
+                multiline
+                label="Kubeconfig file"
+                value={oidcKubeconfig}
+            />
+            <div class="text-muted small">
+                Requires the
+                <a
+                    href="https://github.com/int128/kubelogin"
+                    target="_blank"
+                    rel="noreferrer noopener"
+                >
+                    kubelogin
+                </a>
+                (oidc-login) kubectl plugin.
+            </div>
+        {/if}
+
+        {#if kubeconfigMode === 'certificate' || k8sOidcConfigs.length === 0}
+            <div class="row">
+                <div class="col-12 col-lg">
+                    <!-- svelte-ignore a11y_label_has_associated_control -->
+                    {#if !ticketSecret}
+                        {#if certificates.length > 0}
+                            <label class="form-label"
+                                >Choose a certificate</label
+                            >
+                        {/if}
+                        {#if certLoading}
+                            <DelayedSpinner />
+                        {:else}
+                            <ListGroup flush class="mb-2">
+                                {#each certificates as cert (cert.credential
+                                    .id)}
+                                    <ListGroupItem
+                                        tag="a"
+                                        href="#"
+                                        action
+                                        class="list-group-item list-group-item-action d-flex align-items-center gap-3"
+                                        active={cert.credential.id ===
+                                            selectedCertId}
+                                        onclick={e => {
+                                            e.preventDefault()
+                                            selectCertificate(
+                                                cert.credential.id,
+                                            )
+                                        }}
+                                    >
+                                        <FileBadge size={16} />
+                                        <div class="me-auto">
+                                            {cert.credential.label}
+                                        </div>
+                                        {#if cert.hasLocalKey}
+                                            <Badge
+                                                id="cert-status-badge-{cert
+                                                    .credential.id}"
+                                                color="success"
+                                            >
+                                                Key available
+                                            </Badge>
+                                        {:else}
+                                            <Badge
+                                                id="cert-status-badge-{cert
+                                                    .credential.id}"
+                                                color="warning"
+                                            >
+                                                No private key
+                                            </Badge>
+                                        {/if}
+                                        <Tooltip
+                                            target={`cert-status-badge-${cert.credential.id}`}
+                                            placement="top"
+                                            delay={500}
+                                        >
+                                            {#if cert.hasLocalKey}
+                                                This certificate's private key
+                                                is stored locally in this
+                                                browser and can be used to
+                                                generate a kubeconfig with
+                                                working credentials.
+                                            {:else}
+                                                This certificate's private key
+                                                is not stored locally in this
+                                                browser. You can still generate
+                                                a kubeconfig, but it will
+                                                contain placeholders for
+                                                authentication and won't work
+                                                until you fill in the actual
+                                                certificate and key data.
+                                            {/if}
+                                        </Tooltip>
+                                    </ListGroupItem>
+                                {/each}
+                            </ListGroup>
+
+                            {#if $serverInfo?.ownCredentialManagementAllowed}
+                                <Button
+                                    color={certificates.length > 0
+                                        ? 'secondary'
+                                        : 'primary'}
+                                    class="d-flex w-100 text-center justify-content-center align-items-center gap-2 my-3"
+                                    onclick={() => {
+                                        issuingCertificate = true
                                     }}
                                 >
-                                    <Fa fw icon={faCertificate} />
-                                    <div class="me-auto">
-                                        {cert.credential.label}
-                                    </div>
-                                    {#if cert.hasLocalKey}
-                                        <Badge
-                                            id="cert-status-badge-{cert
-                                                .credential.id}"
-                                            color="success"
-                                        >
-                                            Key available
-                                        </Badge>
-                                    {:else}
-                                        <Badge
-                                            id="cert-status-badge-{cert
-                                                .credential.id}"
-                                            color="warning"
-                                        >
-                                            No private key
-                                        </Badge>
-                                    {/if}
-                                    <Tooltip
-                                        target={`cert-status-badge-${cert.credential.id}`}
-                                        placement="top"
-                                        delay={500}
-                                    >
-                                        {#if cert.hasLocalKey}
-                                            This certificate's private key is
-                                            stored locally in this browser and
-                                            can be used to generate a kubeconfig
-                                            with working credentials.
+                                    <Plus size={16} />
+                                    <div>
+                                        {#if certificates.length > 0}
+                                            Issue a new certificate
                                         {:else}
-                                            This certificate's private key is
-                                            not stored locally in this browser.
-                                            You can still generate a kubeconfig,
-                                            but it will contain placeholders for
-                                            authentication and won't work until
-                                            you fill in the actual certificate
-                                            and key data.
+                                            Issue a certificate
                                         {/if}
-                                    </Tooltip>
-                                </ListGroupItem>
-                            {/each}
-                        </ListGroup>
+                                    </div>
+                                </Button>
+                            {/if}
 
-                        {#if $serverInfo?.ownCredentialManagementAllowed}
-                            <Button
-                                color={certificates.length > 0
-                                    ? 'secondary'
-                                    : 'primary'}
-                                class="d-flex w-100 text-center justify-content-center align-items-center gap-2 my-3"
-                                onclick={() => {
-                                    issuingCertificate = true
-                                }}
-                            >
-                                <Fa fw icon={faPlus} />
-                                <div>
+                            {#if !selectedCertId || !clientPrivateKeyPem}
+                                <InfoBox class="mb-2">
                                     {#if certificates.length > 0}
-                                        Issue a new certificate
+                                        {#if !selectedCertId}
+                                            There is no certificate selected.
+                                        {:else}
+                                            The private key for this certificate
+                                            is not stored in this browser.
+                                        {/if}
+                                        The kubeconfig will contain placeholders
+                                        for authentication.
                                     {:else}
-                                        Issue a certificate
+                                        You need a certificate credential to
+                                        connect to this target.
                                     {/if}
-                                </div>
-                            </Button>
-                        {/if}
-
-                        {#if !selectedCertId || !clientPrivateKeyPem}
-                            <InfoBox class="mb-2">
-                                {#if certificates.length > 0}
-                                    {#if !selectedCertId}
-                                        There is no certificate selected.
-                                    {:else}
-                                        The private key for this certificate is
-                                        not stored in this browser.
-                                    {/if}
-                                    The kubeconfig will contain placeholders for
-                                    authentication.
-                                {:else}
-                                    You need a certificate credential to connect
-                                    to this target.
-                                {/if}
-                            </InfoBox>
-                            <InfoBox>
-                                You can issue a new certificate using the button
-                                above and enable the "Store in browser" option
-                                to generate a ready-to-use kubeconfig.
-                            </InfoBox>
+                                </InfoBox>
+                                <InfoBox>
+                                    You can issue a new certificate using the
+                                    button above and enable the "Store in
+                                    browser" option to generate a ready-to-use
+                                    kubeconfig.
+                                </InfoBox>
+                            {/if}
                         {/if}
                     {/if}
+                </div>
+                {#if certificates.length > 0}
+                    <div class="col-12 col-lg d-flex flex-column gap-3">
+                        <CommandBlock
+                            multiline
+                            label="Kubeconfig file"
+                            value={kubeconfig}
+                        />
+                        <CommandBlock
+                            label="Example kubectl command"
+                            value={exampleKubectlCommand}
+                        />
+
+                        <InfoBox class="m-0">
+                            Save the kubeconfig above to a file (e.g.
+                            <code>warpgate-kubeconfig.yaml</code>) and use it
+                            with kubectl.
+                        </InfoBox>
+                    </div>
                 {/if}
             </div>
-            {#if certificates.length > 0}
-                <div class="col-12 col-lg">
-                    <CopyableTextArea
-                        label="Kubeconfig file"
-                        value={kubeconfig}
-                    />
-                    <CopyableTextArea
-                        label="Example kubectl command"
-                        value={exampleKubectlCommand}
-                    />
-
-                    <InfoBox class="mt-3">
-                        Save the kubeconfig above to a file (e.g.
-                        <code>warpgate-kubeconfig.yaml</code>) and use it with
-                        kubectl.
-                    </InfoBox>
-                </div>
-            {/if}
-        </div>
+        {/if}
     {/if}
-{/if}
 
-{#if issuingCertificate}
-    <CertificateCredentialModal
-        bind:isOpen={issuingCertificate}
-        save={issueCertificate}
-        username={username ?? ''}
-        storeInBrowserByDefault={true}
-        onClose={() => {
-            issuingCertificate = false
-            loadCertificates()
-        }}
-    />
-{/if}
+    {#if issuingCertificate}
+        <CertificateCredentialModal
+            bind:isOpen={issuingCertificate}
+            save={issueCertificate}
+            username={username ?? ''}
+            storeInBrowserByDefault={true}
+            onClose={() => {
+                issuingCertificate = false
+                loadCertificates()
+            }}
+        />
+    {/if}
 
-{#if targetKind === TargetKind.Rdp}
-    <CopyableTextArea label="RDP endpoint" value={protocolEndpoint('rdp')} />
-    <CopyableTextArea label="RDP username" value={commonSelectorUsername} />
-{/if}
+    {#if targetKind === TargetKind.Rdp}
+        <CommandBlock label="RDP endpoint" value={protocolEndpoint('rdp')} />
+        <CommandBlock label="RDP username" value={commonSelectorUsername} />
+    {/if}
 
-{#if targetKind === TargetKind.Vnc}
-    <CopyableTextArea label="VNC endpoint" value={protocolEndpoint('vnc')} />
-    <CopyableTextArea label="VNC username" value={commonSelectorUsername} />
-{/if}
+    {#if targetKind === TargetKind.Vnc}
+        <CommandBlock label="VNC endpoint" value={protocolEndpoint('vnc')} />
+        <CommandBlock label="VNC username" value={commonSelectorUsername} />
+    {/if}
+</div>
+
+<style lang="scss">
+    .connection-instructions {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        min-width: 0;
+    }
+
+    .advanced {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+</style>

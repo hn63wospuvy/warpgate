@@ -1,13 +1,11 @@
 <script lang="ts">
-    import { faArrowRight } from '@fortawesome/free-solid-svg-icons'
-    import { Button } from '@sveltestrap/sveltestrap'
-    import CreateOtpModal from 'admin/CreateOtpModal.svelte'
+    import { ArrowLeft, ShieldCheck } from '@lucide/svelte'
+    import { logout, singleLogout } from 'common/shell/session'
     import { reloadServerInfo, serverInfo } from 'gateway/lib/store'
-    import Fa from 'svelte-fa'
+    import AuthLayout from 'gateway/profile/AuthLayout.svelte'
+    import OtpEnrollment from 'gateway/profile/OtpEnrollment.svelte'
     import { push } from 'svelte-spa-router'
     import { api } from './lib/api'
-
-    let creatingOtpCredential = $state(false)
 
     async function createOtp(secretKey: number[]) {
         await api.addMyOtp({
@@ -20,31 +18,41 @@
     }
 </script>
 
-<div class="page-summary-bar">
-    <h1>Multi-factor authentication setup</h1>
-</div>
+<AuthLayout wide>
+    <div class="auth-icon"><ShieldCheck size={22} /></div>
+    <div class="auth-title">
+        <h1>Set up two-factor authentication</h1>
+        <p>
+            Before you can use Warpgate, add a second factor to protect
+            {#if $serverInfo?.username}
+                <strong>{$serverInfo.username}</strong>.
+            {:else}
+                your account.
+            {/if}
+        </p>
+    </div>
 
-<p>
-    Before you can use Warpgate, you need to add a second authentication factor
-    to protect your account.
-</p>
+    {#if $serverInfo?.username}
+        <OtpEnrollment
+            username={$serverInfo.username}
+            confirm={createOtp}
+            confirmLabel="Confirm and continue"
+        />
+    {/if}
 
-<Button
-    color="primary"
-    class="d-flex align-items-center align-self-start gap-2"
-    onclick={e => {
-        creatingOtpCredential = true
-        e.preventDefault()
-    }}
->
-    Set up one-time password
-    <Fa icon={faArrowRight} />
-</Button>
+    <button
+        type="button"
+        class="auth-link"
+        onclick={$serverInfo?.localLogoutDisabled ? singleLogout : logout}
+    >
+        <ArrowLeft size={14} />
+        Sign out
+    </button>
+</AuthLayout>
 
-{#if creatingOtpCredential && $serverInfo?.username}
-    <CreateOtpModal
-        bind:isOpen={creatingOtpCredential}
-        username={$serverInfo.username}
-        create={createOtp}
-    />
-{/if}
+<style lang="scss">
+    strong {
+        color: var(--wg-text);
+        font-weight: 600;
+    }
+</style>

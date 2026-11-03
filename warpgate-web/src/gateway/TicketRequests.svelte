@@ -1,12 +1,19 @@
 <script lang="ts">
-    import { faEyeSlash, faTicket } from '@fortawesome/free-solid-svg-icons'
+    import {
+        Check,
+        Clock,
+        EyeOff,
+        Plus,
+        Ticket,
+        TriangleAlert,
+        X,
+    } from '@lucide/svelte'
     import {
         Alert,
-        Button,
-        FormGroup,
         Modal,
         ModalBody,
         ModalFooter,
+        ModalHeader,
     } from '@sveltestrap/sveltestrap'
     import AsyncButton from 'common/AsyncButton.svelte'
     import ConnectionInstructions from 'common/ConnectionInstructions.svelte'
@@ -17,10 +24,9 @@
     import EmptyState from 'common/EmptyState.svelte'
     import { stringifyError } from 'common/errors'
     import { routeQueryParams } from 'common/helpers'
-    import InfoBox from 'common/InfoBox.svelte'
     import Loadable from 'common/Loadable.svelte'
     import RelativeDate from 'common/RelativeDate.svelte'
-    import { statusColor, statusIcon } from 'common/ticketRequestStatus'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import {
         type ActivatedTicketTargetInfo,
         api,
@@ -30,7 +36,7 @@
         type TicketRequestTarget,
     } from 'gateway/lib/api'
     import { serverInfo } from 'gateway/lib/store'
-    import Fa from 'svelte-fa'
+    import Panel from './profile/Panel.svelte'
 
     // Matches the server-side limit in warpgate-core/src/ticket_requests.rs
     const DESCRIPTION_MAX_LENGTH = 2000
@@ -196,253 +202,517 @@
             error = await stringifyError(err)
         }
     }
+
+    const STATUS_STYLE: Record<
+        TicketRequestStatus,
+        { icon: typeof Clock; tone: string }
+    > = {
+        [TicketRequestStatus.Pending]: { icon: Clock, tone: 'warn' },
+        [TicketRequestStatus.Approved]: { icon: Check, tone: 'ok' },
+        [TicketRequestStatus.Denied]: { icon: X, tone: 'danger' },
+    }
+
+    function statusStyle(status: TicketRequestStatus) {
+        return STATUS_STYLE[status] ?? STATUS_STYLE[TicketRequestStatus.Pending]
+    }
 </script>
 
-<div class="page-summary-bar">
-    <h1>Ticket requests</h1>
-    <button
-        type="button"
-        class="btn btn-primary ms-auto"
-        onclick={openRequestForm}
-    >
-        Request a ticket
-    </button>
-</div>
+<PageHeader
+    title="Access requests"
+    subtitle="Ask for temporary access to a target. Approved requests become personal tickets."
+>
+    {#snippet actions()}
+        <button type="button" class="btn btn-primary" onclick={openRequestForm}>
+            <Plus size={16} />
+            Request a ticket
+        </button>
+    {/snippet}
+</PageHeader>
 
-{#if error}
-    <Alert color="danger">{error}</Alert>
-{/if}
-
-{#if success}
-    <Alert color="success" fade={false}>
-        {success}
-    </Alert>
-    {#if lastSecret && lastTarget}
-        <div class="my-5">
-            <InfoBox class="mb-2" variant="warning">
-                <strong>Personal use only</strong>
-                &mdash; do not share this secret. It grants access as your
-                account.
-            </InfoBox>
-            <InfoBox class="mb-3" icon={faEyeSlash}>
-                The secret is only shown once &mdash; you won't be able to see
-                it again.
-            </InfoBox>
-            <ConnectionInstructions
-                targetName={lastTarget.name}
-                targetKind={lastTarget.kind}
-                username={$serverInfo?.username}
-                ticketSecret={lastSecret}
-                targetExternalHost={lastTarget.externalHost}
-                targetDefaultDatabaseName={lastTarget.defaultDatabaseName}
-            />
-        </div>
+<div class="page">
+    {#if error}
+        <Alert color="danger" fade={false}>{error}</Alert>
     {/if}
-{/if}
 
-<Loadable promise={initPromise}>
-    <Modal isOpen={showForm} toggle={() => (showForm = false)}>
-        <ModalBody>
-            <h4 class="mb-3">Request a ticket</h4>
-
-            {#if ticketRequestTargets?.length}
-                {#if unavailableTarget}
-                    <Alert color="warning" fade={false}>
-                        <strong>{unavailableTarget}</strong>
-                        is not available for ticket requests. Select a target
-                        below.
-                    </Alert>
-                {/if}
-
-                <form onsubmit={e => e.preventDefault()}>
-                    <FormGroup floating label="Target">
-                        <select
-                            bind:value={selectedTarget}
-                            class="form-control"
-                            required
-                        >
-                            {#each ticketRequestTargets as target (target.name)}
-                                <option value={target.name}>
-                                    {target.name}
-                                </option>
-                            {/each}
-                        </select>
-                    </FormGroup>
-
-                    <FormGroup
-                        floating
-                        label={descriptionRequired
-                            ? 'Description (required)'
-                            : 'Description'}
-                    >
-                        <input
-                            type="text"
-                            bind:value={description}
-                            class="form-control"
-                            class:is-invalid={descriptionMissing &&
-                                descriptionTouched}
-                            placeholder="Why do you need access?"
-                            maxlength="2000"
-                            onblur={() => (descriptionTouched = true)}
-                        >
-                        {#if descriptionMissing}
-                            <small class="form-text text-muted">
-                                A description is required for ticket requests.
-                            </small>
-                        {/if}
-                    </FormGroup>
-
-                    <FormGroup floating label="Duration">
-                        <input
-                            type="text"
-                            bind:value={durationText}
-                            class="form-control"
-                            class:is-invalid={!!durationError}
-                            placeholder="e.g. 8h, 30m, 1d"
-                        >
-                        {#if durationError}
-                            <div class="invalid-feedback">{durationError}</div>
-                        {:else if maxDurationSeconds}
-                            <small class="form-text text-muted">
-                                Maximum:
-                                {formatDurationAsHumantime(maxDurationSeconds)}
-                            </small>
-                        {:else}
-                            <small class="form-text text-muted">
-                                Examples: 30m, 8h, 1d, 2h30m
-                            </small>
-                        {/if}
-                    </FormGroup>
-                </form>
-            {:else if ticketRequestTargets}
-                <EmptyState
-                    title="No targets available"
-                    hint={unavailableTarget
-                        ? `${unavailableTarget} is not available for ticket requests.`
-                        : ''}
-                />
-            {/if}
-        </ModalBody>
-        <ModalFooter>
-            <AsyncButton
-                color="primary"
-                class="modal-button"
-                click={createRequest}
-                disabled={formInvalid || !ticketRequestTargets?.length}
-            >
-                Request ticket
-            </AsyncButton>
-
-            <Button
-                class="modal-button"
-                color="secondary"
-                onclick={() => (showForm = false)}
-            >
-                Close
-            </Button>
-        </ModalFooter>
-    </Modal>
-
-    {#if requests}
-        <h4 class="mt-4">My requests</h4>
-        {#if requests.length}
-            <div class="list-group list-group-flush mb-4">
-                {#each visibleRequests as request (request.id)}
-                    <div class="list-group-item gap-3">
-                        <span
-                            class={statusColor(request.status)}
-                            title={request.status}
-                        >
-                            <Fa icon={statusIcon(request.status)} fw />
+    {#if success}
+        <Alert color="success" fade={false}>
+            {success}
+        </Alert>
+        {#if lastSecret && lastTarget}
+            <Panel>
+                <div class="secret">
+                    <div class="notice warn">
+                        <TriangleAlert size={16} />
+                        <span>
+                            <strong>Personal use only</strong>
+                            &mdash; do not share this secret. It grants access
+                            as your account.
                         </span>
-                        <div class="me-auto">
-                            <strong>{request.targetName}</strong>
-                            <small class="d-block text-muted">
-                                {request.status}
-                                {#if request.denyReason}
-                                    &mdash; {request.denyReason}
-                                {/if}
-                            </small>
-                            {#if request.description}
-                                <small class="d-block text-muted"
-                                    >{request.description}</small
-                                >
-                            {/if}
-                        </div>
-                        {#if request.status === TicketRequestStatus.Approved &&
-                            !request.ticketId}
-                            <AsyncButton
-                                color="success"
-                                click={() => activateRequest(request)}
-                            >
-                                Activate
-                            </AsyncButton>
-                        {/if}
-                        <small class="text-muted flex-shrink-0">
-                            <RelativeDate date={request.created} />
-                        </small>
                     </div>
-                {/each}
-            </div>
-            {#if !showAllRequests && requests.length > REQUEST_PAGE_SIZE}
-                <Button color="link" onclick={() => (showAllRequests = true)}>
-                    Show all {requests.length} requests
-                </Button>
-            {/if}
-        {:else}
-            <EmptyState title="No ticket requests yet" />
+                    <div class="notice">
+                        <EyeOff size={16} />
+                        <span>
+                            The secret is only shown once &mdash; you won't be
+                            able to see it again.
+                        </span>
+                    </div>
+                    <ConnectionInstructions
+                        targetName={lastTarget.name}
+                        targetKind={lastTarget.kind}
+                        username={$serverInfo?.username}
+                        ticketSecret={lastSecret}
+                        targetExternalHost={lastTarget.externalHost}
+                        targetDefaultDatabaseName={lastTarget.defaultDatabaseName}
+                    />
+                </div>
+            </Panel>
         {/if}
     {/if}
 
-    {#if tickets}
-        <h4 class="mt-4">Active tickets</h4>
-        {#if tickets.length}
-            <div class="list-group list-group-flush">
-                {#each tickets as ticket (ticket.id)}
-                    <div class="list-group-item gap-3">
-                        <Fa icon={faTicket} fw class="text-success" />
-                        <div class="me-auto">
-                            <strong>{ticket.targetName}</strong>
-                            {#if ticket.description}
-                                <small class="d-block text-muted"
-                                    >{ticket.description}</small
-                                >
+    <Loadable promise={initPromise}>
+        <Modal isOpen={showForm} toggle={() => (showForm = false)}>
+            <ModalHeader toggle={() => (showForm = false)}>
+                Request a ticket
+            </ModalHeader>
+            <ModalBody>
+                {#if ticketRequestTargets?.length}
+                    {#if unavailableTarget}
+                        <Alert color="warning" fade={false}>
+                            <strong>{unavailableTarget}</strong>
+                            is not available for ticket requests. Select a
+                            target below.
+                        </Alert>
+                    {/if}
+
+                    <form
+                        class="request-form"
+                        onsubmit={e => e.preventDefault()}
+                    >
+                        <label class="field">
+                            Target
+                            <select
+                                bind:value={selectedTarget}
+                                class="form-select mono"
+                                required
+                            >
+                                {#each ticketRequestTargets as target (target.name)}
+                                    <option value={target.name}>
+                                        {target.name}
+                                    </option>
+                                {/each}
+                            </select>
+                        </label>
+
+                        <label class="field">
+                            {descriptionRequired
+                                ? 'Reason (required)'
+                                : 'Reason'}
+                            <input
+                                type="text"
+                                bind:value={description}
+                                class="form-control"
+                                class:is-invalid={descriptionMissing &&
+                                    descriptionTouched}
+                                placeholder="Why do you need access?"
+                                maxlength="2000"
+                                onblur={() => (descriptionTouched = true)}
+                            >
+                            {#if descriptionMissing}
+                                <small class="form-text">
+                                    A description is required for ticket
+                                    requests.
+                                </small>
                             {/if}
-                            {#if ticket.expiry}
-                                <small class="d-block text-muted">
+                        </label>
+
+                        <label class="field">
+                            Duration
+                            <input
+                                type="text"
+                                bind:value={durationText}
+                                class="form-control mono"
+                                class:is-invalid={!!durationError}
+                                placeholder="e.g. 8h, 30m, 1d"
+                            >
+                            {#if durationError}
+                                <small class="form-text invalid">
+                                    {durationError}
+                                </small>
+                            {:else if maxDurationSeconds}
+                                <small class="form-text">
+                                    Maximum:
+                                    {formatDurationAsHumantime(
+                                        maxDurationSeconds,
+                                    )}
+                                </small>
+                            {:else}
+                                <small class="form-text">
+                                    Examples: 30m, 8h, 1d, 2h30m
+                                </small>
+                            {/if}
+                        </label>
+                    </form>
+                {:else if ticketRequestTargets}
+                    <EmptyState
+                        title="No targets available"
+                        hint={unavailableTarget
+                            ? `${unavailableTarget} is not available for ticket requests.`
+                            : ''}
+                    />
+                {/if}
+            </ModalBody>
+            <ModalFooter>
+                <AsyncButton
+                    color="primary"
+                    class="modal-button"
+                    click={createRequest}
+                    disabled={formInvalid || !ticketRequestTargets?.length}
+                >
+                    Request ticket
+                </AsyncButton>
+
+                <button
+                    type="button"
+                    class="btn btn-secondary modal-button"
+                    onclick={() => (showForm = false)}
+                >
+                    Close
+                </button>
+            </ModalFooter>
+        </Modal>
+
+        {#if requests}
+            <section class="section">
+                <div class="section-head">
+                    <h2>My requests</h2>
+                    <span class="count">{requests.length}</span>
+                </div>
+                <Panel>
+                    {#each visibleRequests as request (request.id)}
+                        {@const st = statusStyle(request.status)}
+                        <div class="row">
+                            <div class="lead">
+                                <div class="tile {st.tone}">
+                                    <st.icon size={16} />
+                                </div>
+                                <div class="text">
+                                    <div class="target">
+                                        {request.targetName}
+                                    </div>
+                                    {#if request.description}
+                                        <div class="sub">
+                                            {request.description}
+                                        </div>
+                                    {/if}
+                                    {#if request.denyReason}
+                                        <div class="sub denied">
+                                            {request.denyReason}
+                                        </div>
+                                    {/if}
+                                </div>
+                            </div>
+                            <div class="when">
+                                Requested
+                                <RelativeDate date={request.created} />
+                                {#if request.requestedDurationSeconds}
+                                    · for
+                                    {formatDurationAsHumantime(
+                                        request.requestedDurationSeconds,
+                                    )}
+                                {/if}
+                            </div>
+                            <span class="pill {st.tone}">{request.status}</span>
+                            {#if request.status ===
+                                TicketRequestStatus.Approved &&
+                                !request.ticketId}
+                                <AsyncButton
+                                    color="primary"
+                                    size="sm"
+                                    click={() => activateRequest(request)}
+                                >
+                                    Activate
+                                </AsyncButton>
+                            {/if}
+                        </div>
+                    {:else}
+                        <div class="empty">No ticket requests yet</div>
+                    {/each}
+                    {#if !showAllRequests &&
+                        requests.length > REQUEST_PAGE_SIZE}
+                        <button
+                            type="button"
+                            class="show-all"
+                            onclick={() => (showAllRequests = true)}
+                        >
+                            Show all {requests.length} requests
+                        </button>
+                    {/if}
+                </Panel>
+            </section>
+        {/if}
+
+        {#if tickets}
+            <section class="section">
+                <div class="section-head">
+                    <h2>Active tickets</h2>
+                    <span class="count">{tickets.length}</span>
+                </div>
+                <Panel>
+                    {#each tickets as ticket (ticket.id)}
+                        <div class="row">
+                            <div class="lead">
+                                <div class="tile">
+                                    <Ticket size={16} />
+                                </div>
+                                <div class="text">
+                                    <div class="target">
+                                        {ticket.targetName}
+                                    </div>
+                                    {#if ticket.description}
+                                        <div class="sub">
+                                            {ticket.description}
+                                        </div>
+                                    {/if}
+                                </div>
+                            </div>
+                            <div class="when">
+                                {#if ticket.expiry}
                                     Expires
                                     <RelativeDate date={ticket.expiry} />
-                                </small>
-                            {/if}
-                            {#if ticket.usesLeft != null}
-                                <small class="d-block text-muted">
-                                    {ticket.usesLeft}
-                                    uses left
-                                </small>
-                            {/if}
+                                {:else}
+                                    No expiry
+                                {/if}
+                                {#if ticket.usesLeft != null}
+                                    · {ticket.usesLeft}
+                                    {ticket.usesLeft === 1 ? 'use' : 'uses'}
+                                    left
+                                {/if}
+                                · created <RelativeDate date={ticket.created} />
+                            </div>
+                            <span class="pill ok">Active</span>
+                            <button
+                                type="button"
+                                class="btn btn-secondary btn-sm"
+                                onclick={() => deleteTicket(ticket)}
+                            >
+                                Revoke
+                            </button>
                         </div>
-                        <small class="text-muted flex-shrink-0">
-                            <RelativeDate date={ticket.created} />
-                        </small>
-                        <Button
-                            color="link"
-                            size="sm"
-                            onclick={() => deleteTicket(ticket)}
-                        >
-                            Revoke
-                        </Button>
-                    </div>
-                {/each}
-            </div>
-        {:else}
-            <EmptyState title="No active self-service tickets" />
+                    {:else}
+                        <div class="empty">No active self-service tickets</div>
+                    {/each}
+                </Panel>
+            </section>
         {/if}
-    {/if}
-</Loadable>
+    </Loadable>
+</div>
 
 <style lang="scss">
-    .list-group-item {
+    .page {
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+
+        :global(.alert) {
+            margin: 0;
+        }
+    }
+
+    .secret {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 18px 20px;
+    }
+
+    .notice {
         display: flex;
         align-items: center;
+        gap: 8px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: var(--wg-surface2);
+        font-size: 13px;
+        line-height: 1.4;
+
+        :global(svg) {
+            flex: none;
+            color: var(--wg-muted);
+        }
+
+        &.warn {
+            background: var(--wg-warn-soft);
+
+            :global(svg) {
+                color: var(--wg-warn);
+            }
+        }
+    }
+
+    .request-form {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font: 500 13px var(--wg-sans);
+        margin: 0;
+
+        input,
+        select {
+            height: 40px;
+            font-size: 14px;
+        }
+
+        .form-text {
+            font-weight: 400;
+        }
+
+        .invalid {
+            color: var(--wg-danger);
+        }
+    }
+
+    .mono {
+        font-family: var(--wg-mono) !important;
+    }
+
+    .section {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    .section-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+
+        h2 {
+            margin: 0;
+            font: 600 15px var(--wg-sans);
+        }
+
+        .count {
+            font: 400 13px var(--wg-mono);
+            color: var(--wg-muted);
+        }
+    }
+
+    .row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 20px;
+        padding: 14px 18px;
+    }
+
+    .lead {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex: 1 1 240px;
+        min-width: 0;
+    }
+
+    .tile {
+        width: 36px;
+        height: 36px;
+        border-radius: 10px;
+        background: var(--wg-surface2);
+        color: var(--wg-muted);
+        display: grid;
+        place-items: center;
+        flex: none;
+
+        &.warn {
+            background: var(--wg-warn-soft);
+            color: var(--wg-warn);
+        }
+
+        &.ok {
+            background: var(--wg-accent-soft);
+            color: var(--wg-accent-strong);
+        }
+
+        &.danger {
+            background: var(--wg-danger-soft);
+            color: var(--wg-danger);
+        }
+    }
+
+    .text {
+        min-width: 0;
+    }
+
+    .target {
+        font: 600 14px var(--wg-mono);
+        overflow-wrap: anywhere;
+    }
+
+    .sub {
+        font-size: 13px;
+        color: var(--wg-muted);
+        overflow-wrap: anywhere;
+
+        &.denied {
+            color: var(--wg-danger);
+        }
+    }
+
+    .when {
+        font-size: 13px;
+        color: var(--wg-muted);
+        flex: 1 1 160px;
+    }
+
+    .pill {
+        font: 600 11px var(--wg-sans);
+        padding: 3px 9px;
+        border-radius: 99px;
+        flex: none;
+        background: var(--wg-surface2);
+        color: var(--wg-muted);
+
+        &.warn {
+            background: var(--wg-warn-soft);
+            color: var(--wg-warn);
+        }
+
+        &.ok {
+            color: var(--wg-ok);
+            background: color-mix(in oklch, var(--wg-ok) 14%, transparent);
+        }
+
+        &.danger {
+            background: var(--wg-danger-soft);
+            color: var(--wg-danger);
+        }
+    }
+
+    .empty {
+        padding: 32px 18px;
+        text-align: center;
+        color: var(--wg-muted);
+        font-size: 14px;
+    }
+
+    .show-all {
+        display: block;
+        width: 100%;
+        padding: 12px;
+        border: 0;
+        background: none;
+        color: var(--wg-accent-strong);
+        font: 500 13px var(--wg-sans);
+        cursor: pointer;
+
+        &:hover {
+            background: var(--wg-surface2);
+        }
     }
 </style>

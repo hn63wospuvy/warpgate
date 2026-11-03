@@ -1,6 +1,6 @@
 <script lang="ts">
+    import { ArrowLeft, Check, ShieldQuestion, X } from '@lucide/svelte'
     import {
-        Alert,
         ButtonGroup,
         Dropdown,
         DropdownItem,
@@ -18,6 +18,7 @@
         type AuthStateResponseInternal,
         api,
     } from 'gateway/lib/api'
+    import AuthLayout from 'gateway/profile/AuthLayout.svelte'
 
     interface Props {
         params: { stateId: string }
@@ -30,6 +31,8 @@
     let cachingGrace = $derived(authState?.webApprovalCachingGraceSeconds ?? 0)
     let cachingEnabled = $derived(cachingGrace > 0)
     let graceLabel = $derived(formatDurationAsHumantime(cachingGrace))
+
+    const initPromise = init()
 
     async function init() {
         try {
@@ -73,101 +76,162 @@
     }
 </script>
 
+<AuthLayout>
+    <Loadable promise={initPromise}>
+        {#if authState}
+            <div class="auth-icon"><ShieldQuestion size={22} /></div>
+            <div class="auth-title">
+                <h1>Authorize {authState.protocol} session?</h1>
+                <p>
+                    Requested <RelativeDate date={authState.started} />
+                    {#if authState.address}
+                        from <span class="mono">{authState.address}</span>
+                    {/if}
+                </p>
+            </div>
+
+            <div class="key-block">
+                <div class="key-label">
+                    Make sure this security key matches your authentication
+                    prompt
+                </div>
+                <div class="identification-string">
+                    {#each authState?.identificationString as char, i (i)}
+                        <span class="char">{char}</span>
+                    {/each}
+                </div>
+            </div>
+
+            {#if authState.state === ApiAuthState.Success}
+                <div class="outcome ok"><Check size={16} /> Approved</div>
+            {:else if authState.state === ApiAuthState.Failed}
+                <div class="outcome denied"><X size={16} /> Rejected</div>
+            {:else}
+                <div class="actions">
+                    {#if cachingEnabled}
+                        <ButtonGroup class="approve-group">
+                            <AsyncButton
+                                color="primary"
+                                class="flex-grow-1"
+                                click={() => approve(ApprovalScope.Target)}
+                            >
+                                Authorize & remember for {graceLabel}
+                            </AsyncButton>
+                            <Dropdown class="btn-group">
+                                <DropdownToggle
+                                    color="primary"
+                                    caret
+                                    class="ps-2"
+                                    aria-label="More approval options"
+                                />
+                                <DropdownMenu end>
+                                    <DropdownItem
+                                        onclick={() =>
+                                            approve(ApprovalScope.AllTargets)}
+                                    >
+                                        Authorize for all targets & remember for
+                                        {graceLabel}
+                                    </DropdownItem>
+                                    <DropdownItem
+                                        onclick={() =>
+                                            approve(ApprovalScope.Once)}
+                                    >
+                                        Authorize this time only
+                                    </DropdownItem>
+                                </DropdownMenu>
+                            </Dropdown>
+                        </ButtonGroup>
+                    {:else}
+                        <AsyncButton
+                            color="primary"
+                            class="auth-submit"
+                            click={() => approve(ApprovalScope.Once)}
+                        >
+                            Authorize
+                        </AsyncButton>
+                    {/if}
+                    <AsyncButton
+                        color="secondary"
+                        class="auth-secondary"
+                        click={reject}
+                    >
+                        Reject
+                    </AsyncButton>
+                </div>
+            {/if}
+        {/if}
+    </Loadable>
+    <a class="auth-link" href="/@warpgate#/">
+        <ArrowLeft size={14} />
+        Back to targets
+    </a>
+</AuthLayout>
+
 <style lang="scss">
+    .mono {
+        font-family: var(--wg-mono);
+        color: var(--wg-text);
+    }
+
+    .key-block {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+
+    .key-label {
+        font: 500 13px var(--wg-sans);
+    }
+
     .identification-string {
         display: flex;
-        font-size: 3rem;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
 
-        .card {
-            padding: 0rem 0.5rem;
-            border-radius: .5rem;
-            margin-right: .5rem;
+    .char {
+        min-width: 48px;
+        height: 56px;
+        padding: 0 10px;
+        display: grid;
+        place-items: center;
+        border-radius: 12px;
+        background: var(--wg-surface2);
+        border: 1px solid var(--wg-line-strong);
+        font: 600 28px var(--wg-mono);
+    }
+
+    .actions {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+
+        :global(.approve-group) {
+            display: flex;
+            width: 100%;
+        }
+
+        :global(.approve-group .btn) {
+            min-height: 44px;
+        }
+    }
+
+    .outcome {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 14px;
+        border-radius: 10px;
+        font: 600 14px var(--wg-sans);
+
+        &.ok {
+            background: var(--wg-accent-soft);
+            color: var(--wg-accent-strong);
+        }
+
+        &.denied {
+            background: var(--wg-danger-soft);
+            color: var(--wg-danger);
         }
     }
 </style>
-
-<Loadable promise={init()}>
-    {#if authState}
-        <div class="page-summary-bar">
-            <h1>Authorization request</h1>
-        </div>
-
-        <div class="mb-5">
-            <div class="mb-2">
-                Ensure this security key matches your authentication prompt:
-            </div>
-            <div class="identification-string">
-                {#each authState?.identificationString as char}
-                    <div class="card bg-secondary text-light">
-                        <div class="card-body">{char}</div>
-                    </div>
-                {/each}
-            </div>
-        </div>
-
-        <div class="mb-3">
-            <div>Authorize this {authState.protocol} session?</div>
-            <small>
-                Requested <RelativeDate date={authState.started} />
-                {#if authState.address}
-                    from {authState.address}
-                {/if}
-            </small>
-        </div>
-
-        {#if authState.state === ApiAuthState.Success}
-            <Alert color="success"> Approved </Alert>
-        {:else if authState.state === ApiAuthState.Failed}
-            <Alert color="danger"> Rejected </Alert>
-        {:else}
-            <div class="d-flex">
-                <div class="ms-auto"></div>
-                {#if cachingEnabled}
-                    <ButtonGroup>
-                        <AsyncButton
-                            color="primary"
-                            click={() => approve(ApprovalScope.Target)}
-                        >
-                            Authorize & remember for {graceLabel}
-                        </AsyncButton>
-                        <Dropdown class="btn-group">
-                            <DropdownToggle
-                                color="primary"
-                                caret
-                                class="ps-2"
-                            />
-                            <DropdownMenu end>
-                                <DropdownItem
-                                    onclick={() =>
-                                        approve(ApprovalScope.AllTargets)}
-                                >
-                                    Authorize for all targets & remember for
-                                    {graceLabel}
-                                </DropdownItem>
-                                <DropdownItem
-                                    onclick={() => approve(ApprovalScope.Once)}
-                                >
-                                    Authorize this time only
-                                </DropdownItem>
-                            </DropdownMenu>
-                        </Dropdown>
-                    </ButtonGroup>
-                {:else}
-                    <AsyncButton
-                        color="primary"
-                        click={() => approve(ApprovalScope.Once)}
-                    >
-                        Authorize
-                    </AsyncButton>
-                {/if}
-                <AsyncButton
-                    color="secondary"
-                    class="d-flex align-items-center ms-2"
-                    click={reject}
-                >
-                    Reject
-                </AsyncButton>
-            </div>
-        {/if}
-    {/if}
-</Loadable>

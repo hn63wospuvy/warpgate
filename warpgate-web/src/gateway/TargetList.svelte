@@ -2,43 +2,37 @@
     import 'core-js/actual/map/group-by'
 
     import {
-        faArrowRight,
-        faEllipsisV,
-        faTerminal,
-    } from '@fortawesome/free-solid-svg-icons'
+        ChevronDown,
+        ChevronRight,
+        Inbox,
+        Search,
+        SlidersHorizontal,
+    } from '@lucide/svelte'
     import {
         Alert,
-        Button,
         Dropdown,
         DropdownItem,
         DropdownMenu,
         DropdownToggle,
         Input,
-        Modal,
-        ModalBody,
-        ModalFooter,
         Tooltip,
     } from '@sveltestrap/sveltestrap'
-    import CollapsibleGroupHeader from 'common/CollapsibleGroupHeader.svelte'
-    import ConnectionInstructions from 'common/ConnectionInstructions.svelte'
+    import DelayedSpinner from 'common/DelayedSpinner.svelte'
     import EmptyState from 'common/EmptyState.svelte'
     import { stringifyError } from 'common/errors'
     import GettingStarted from 'common/GettingStarted.svelte'
-    import { orderForGroupedList, resolveGroup } from 'common/groups'
-    import ItemList, {
-        type LoadOptions,
-        type PaginatedResponse,
-    } from 'common/ItemList.svelte'
-    import ListOverflowMenu from 'common/ListOverflowMenu.svelte'
     import {
-        api,
-        TargetClickAction,
-        TargetKind,
-        type TargetSnapshot,
-    } from 'gateway/lib/api'
-    import { from, map, type Observable } from 'rxjs'
+        orderForGroupedList,
+        type ResolvedGroup,
+        resolveGroup,
+    } from 'common/groups'
+    import { routeQueryParams } from 'common/helpers'
+    import { kindLabel } from 'common/ui/kinds'
+    import PageHeader from 'common/ui/PageHeader.svelte'
+    import { api, TargetKind, type TargetSnapshot } from 'gateway/lib/api'
+    import { untrack } from 'svelte'
     import { get } from 'svelte/store'
-    import Fa from 'svelte-fa'
+    import { replace, router } from 'svelte-spa-router'
     import {
         collapsedTargetGroups,
         openTargetsInNewTab,
@@ -47,78 +41,133 @@
         setOpenTargetsInNewTab,
     } from './lib/store'
     import { openWebDesktopSession, openWebSshSession } from './lib/webSessions'
+    import ConnectionSheet from './targets/ConnectionSheet.svelte'
+    import TargetCard from './targets/TargetCard.svelte'
+    import {
+        FILTERS,
+        type FilterId,
+        greeting,
+        openWebDbSession,
+        type PrimaryAction,
+        urlForTarget,
+    } from './targets/targetActions'
 
-    let instructionsTarget: TargetSnapshot | undefined = $state()
+    let targets: TargetSnapshot[] | undefined = $state()
+    let loadError: string | undefined = $state()
+    let query = $state('')
+    let filter: FilterId = $state('all')
+
+    // The target whose connection sheet is open
+    let sheetTarget: TargetSnapshot | undefined = $state()
     // The target an in-browser session is being opened for. Opening one can
     // take as long as an administrator takes to approve it, and until then
     // there is nothing else on screen to say the click did anything.
     let openingTarget: TargetSnapshot | undefined = $state()
     let openError: string | undefined = $state()
 
-    const canEditTargets = $derived(
-        $serverInfo?.adminPermissions?.targetsEdit ?? false,
-    )
     const webClientsEnabled = $derived($serverInfo?.webClientsEnabled ?? true)
+    const ticketRequestsEnabled = $derived(
+        $serverInfo?.ticketSelfServiceEnabled ?? false,
+    )
 
-    function loadTargets(
-        options: LoadOptions,
-    ): Observable<PaginatedResponse<TargetSnapshot>> {
-        return from(api.getTargets({ search: options.search })).pipe(
-            map(result => {
-                const items = orderForGroupedList(result, options.search, {
-                    groupId: t => t.group?.id,
-                    groupName: t => t.group?.name ?? '',
-                    name: t => t.name,
-                })
-                return { items, offset: 0, total: items.length }
-            }),
-        )
-    }
-
-    function urlForTarget(target: TargetSnapshot): string | undefined {
-        if (target.kind === TargetKind.Http) {
-            if (target.externalHost) {
-                const port = location.port ? `:${location.port}` : ''
-                return `${location.protocol}//${target.externalHost}${port}`
-            } else {
-                return `/?warpgate-target=${encodeURIComponent(target.name)}`
-            }
-        } else if (target.kind === TargetKind.Ssh) {
-            return `/@warpgate/#/web-ssh/start/${target.id}`
-        } else if (
-            target.kind === TargetKind.Vnc ||
-            target.kind === TargetKind.Rdp
-        ) {
-            return `/@warpgate/#/web-desktop/start/${target.id}`
+    async function load() {
+        try {
+            targets = orderForGroupedList(await api.getTargets({}), undefined, {
+                groupId: t => t.group?.id,
+                groupName: t => t.group?.name ?? '',
+                name: t => t.name,
+            })
+        } catch (err) {
+            loadError = await stringifyError(err)
         }
     }
 
-    function selectTarget(target: TargetSnapshot) {
-        if (target.kind === TargetKind.Http) {
-            // biome-ignore lint/style/noNonNullAssertion: .
-            loadURL(urlForTarget(target)!)
-        } else if (target.kind === TargetKind.Ssh) {
-            const targetClickAction = $serverInfo?.targetClickAction
-            if (
-                !webClientsEnabled ||
-                targetClickAction === TargetClickAction.ShowInstructions
-            ) {
-                instructionsTarget = target
-            } else {
-                void openInBrowser(target, () => openWebSshSession(target.id))
-            }
-        } else if (
-            target.kind === TargetKind.Vnc ||
-            target.kind === TargetKind.Rdp
-        ) {
-            if (!webClientsEnabled) {
-                instructionsTarget = target
-            } else {
-                openWebDesktopSession(target.id)
-            }
-        } else {
-            instructionsTarget = target
+    load()
+
+    // `?target=<name>` (used by the command palette) opens that target's sheet
+    $effect(() => {
+        const name = new URLSearchParams(router.querystring ?? '').get('target')
+        const list = targets
+        if (!name || !list) {
+            return
         }
+        untrack(() => {
+            const match = list.find(t => t.name === name)
+            if (match) {
+                sheetTarget = match
+            }
+        })
+    })
+
+    function closeSheet() {
+        sheetTarget = undefined
+        if (routeQueryParams().has('target')) {
+            replace('/')
+        }
+    }
+
+    const filterCounts = $derived(
+        FILTERS.map(f => ({
+            ...f,
+            count: (targets ?? []).filter(t => f.kinds.includes(t.kind)).length,
+        })).filter(f => f.count > 0),
+    )
+
+    const normalizedQuery = $derived(query.trim().toLowerCase())
+
+    const visibleTargets = $derived.by(() => {
+        const kinds = FILTERS.find(f => f.id === filter)?.kinds
+        return (targets ?? []).filter(t => {
+            if (kinds && !kinds.includes(t.kind)) {
+                return false
+            }
+            if (!normalizedQuery) {
+                return true
+            }
+            return [
+                t.name,
+                t.description,
+                t.group?.name,
+                t.externalHost,
+                kindLabel(t.kind),
+            ].some(v => v?.toLowerCase().includes(normalizedQuery))
+        })
+    })
+
+    const searching = $derived(!!normalizedQuery || filter !== 'all')
+
+    const groups = $derived.by(() => {
+        const result: {
+            group: ResolvedGroup
+            items: TargetSnapshot[]
+        }[] = []
+        for (const target of visibleTargets) {
+            const group = resolveGroup(target.group)
+            const last = result.at(-1)
+            if (last?.group.id === group.id) {
+                last.items.push(target)
+            } else {
+                result.push({ group, items: [target] })
+            }
+        }
+        return result
+    })
+
+    // Collapsing only makes sense with several groups and no active filter,
+    // so that matches can't hide inside a collapsed group
+    const collapsible = $derived(groups.length > 1 && !searching)
+
+    function isCollapsed(id: string): boolean {
+        return collapsible && $collapsedTargetGroups.includes(id)
+    }
+
+    function toggleGroup(id: string) {
+        const present = groups.map(g => g.group.id)
+        const current = $collapsedTargetGroups
+        const next = current.includes(id)
+            ? current.filter(k => k !== id)
+            : [...current, id]
+        collapsedTargetGroups.set(next.filter(k => present.includes(k)))
     }
 
     // A target that needs administrator approval holds this until someone
@@ -139,14 +188,25 @@
         }
     }
 
-    function showInstructions(target: TargetSnapshot) {
-        instructionsTarget = target
+    function openWebSsh(target: TargetSnapshot) {
+        void openInBrowser(target, () => openWebSshSession(target.id))
     }
 
-    function loadURL(url: string) {
-        // Only HTTP targets navigate via loadURL. Honour the opt-in preference
-        // to open them in a new tab (mirrors how SSH/desktop targets already
-        // use window.open) so the target list isn't lost.
+    function openWebDesktop(target: TargetSnapshot) {
+        void openInBrowser(target, () => openWebDesktopSession(target.id))
+    }
+
+    function openWebDb(target: TargetSnapshot) {
+        void openInBrowser(target, () => openWebDbSession(target))
+    }
+
+    function openHttp(target: TargetSnapshot) {
+        const url = urlForTarget(target)
+        if (!url) {
+            return
+        }
+        // Honour the opt-in preference to open web apps in a new tab so the
+        // target list isn't lost
         if (get(openTargetsInNewTab)) {
             window.open(url, '_blank')
         } else {
@@ -154,39 +214,55 @@
         }
     }
 
-    function groupInfoFromTarget(target: TargetSnapshot) {
-        return resolveGroup(target.group)
+    function runPrimary(target: TargetSnapshot, action: PrimaryAction) {
+        switch (action.kind) {
+            case 'http':
+                openHttp(target)
+                break
+            case 'web-ssh':
+                openWebSsh(target)
+                break
+            case 'web-desktop':
+                openWebDesktop(target)
+                break
+            case 'web-db':
+                openWebDb(target)
+                break
+            default:
+                sheetTarget = target
+        }
     }
+
+    const hasSsh = $derived(
+        (targets ?? []).some(t => t.kind === TargetKind.Ssh),
+    )
 </script>
 
-{#if $serverInfo?.setupState}
-    <GettingStarted setupState={$serverInfo?.setupState} />
-{/if}
-
-{#if openingTarget}
-    <Alert color="info">
-        Connecting to {openingTarget.name}. If this target needs approval, it
-        will start once an administrator approves it.
-    </Alert>
-{/if}
-
-{#if openError}
-    <Alert color="danger">{openError}</Alert>
-{/if}
-
-<ItemList
-    load={loadTargets}
-    showSearch={true}
-    groupObject={groupInfoFromTarget}
-    groupKey={group => group.id}
-    bind:collapsedGroups={$collapsedTargetGroups}
-    virtual
+<PageHeader
+    title={`${greeting()}${$serverInfo?.username ? `, ${$serverInfo.username}` : ''}`}
+    subtitle={webClientsEnabled && hasSsh
+        ? 'Pick a target to connect. SSH targets open right in your browser.'
+        : 'Pick a target to connect.'}
 >
-    {#snippet header(items, groupControls)}
-        {#if items?.length}
-            <ListOverflowMenu {groupControls}>
+    {#snippet actions()}
+        {#if ticketRequestsEnabled}
+            <a class="btn btn-secondary" href="#/ticket-requests">
+                <Inbox size={16} />
+                Request access
+            </a>
+        {/if}
+        <Dropdown>
+            <DropdownToggle
+                class="btn-icon"
+                color="secondary"
+                aria-label="List preferences"
+                title="Preferences"
+            >
+                <SlidersHorizontal size={16} />
+            </DropdownToggle>
+            <DropdownMenu end>
                 <div class="dropdown-header">Preferences</div>
-                <DropdownItem>
+                <DropdownItem toggle={false}>
                     <!-- A disabled input doesn't emit the pointer events the
                     tooltip needs, so the wrapper carries the target id. -->
                     <div id="openTargetsInNewTabSwitch">
@@ -213,144 +289,151 @@
                         </Tooltip>
                     {/if}
                 </DropdownItem>
-            </ListOverflowMenu>
-        {/if}
-    {/snippet}
-    {#snippet empty()}
-        <EmptyState
-            title="You don't have access to any targets yet"
-            hint={`Ask an administrator to give ${$serverInfo?.username ?? 'your account'} a role with the targets you need.`}
-        />
-    {/snippet}
-    {#snippet groupHeader(group, state)}
-        <CollapsibleGroupHeader {group} {state} />
-    {/snippet}
-    {#snippet item(target)}
-        {@const url = urlForTarget(target)}
-        <a
-            class="list-group-item list-group-item-action target-item gap-3"
-            href={url}
-            target={target.kind === TargetKind.Http && $openTargetsInNewTab
-                ? '_blank'
-                : undefined}
-            onclick={e => {
-                if (e.metaKey || e.ctrlKey) {
-                    return
-                }
-                e.preventDefault()
-                e.stopPropagation()
-                selectTarget(target)
-            }}
-            role={url ? undefined : 'button'}
-            tabindex={url ? undefined : 0}
-            onkeydown={e => {
-                // Without an href there is no native activation. Keys from the
-                // nested menu toggle and items bubble here and must be left alone.
-                if (e.target !== e.currentTarget) {
-                    return
-                }
-                if (!url && (e.key === 'Enter' || e.key === ' ')) {
-                    e.preventDefault()
-                    selectTarget(target)
-                }
-            }}
-        >
-            <span class="me-auto">
-                <div class="d-flex align-items-center gap-2">
-                    {target.name}
-                </div>
-                {#if target.description}
-                    <small class="d-block text-muted"
-                        >{target.description}</small
-                    >
-                {/if}
-            </span>
-            <small class="protocol text-muted ms-auto">
-                {#if target.kind === TargetKind.MySql}
-                    MySQL
-                {/if}
-                {#if target.kind === TargetKind.Postgres}
-                    PostgreSQL
-                {/if}
-                {#if target.kind === TargetKind.Kubernetes}
-                    Kubernetes
-                {/if}
-                {#if target.kind === TargetKind.Ssh}
-                    SSH
-                {/if}
-                {#if target.kind === TargetKind.Vnc}
-                    VNC
-                {/if}
-                {#if target.kind === TargetKind.Rdp}
-                    RDP
-                {/if}
-            </small>
-            {#if target.kind === TargetKind.Http}
-                <Button color="link" size="sm" tabindex={-1}>
-                    <Fa icon={faArrowRight} fw />
-                </Button>
-            {/if}
-            <Dropdown>
-                <DropdownToggle
-                    color="link"
-                    size="sm"
-                    aria-label={`More actions for ${target.name}`}
-                    onclick={e => {
-                        e.preventDefault()
-                        e.stopPropagation()
-                    }}
-                >
-                    <Fa icon={faEllipsisV} fw />
-                </DropdownToggle>
-                <DropdownMenu end>
-                    {#if target.kind === TargetKind.Ssh && webClientsEnabled}
-                        <DropdownItem
-                            onclick={e => {
-                                void openInBrowser(target, () =>
-                                    openWebSshSession(target.id),
-                                )
-                                e.preventDefault()
-                                e.stopPropagation()
-                            }}
-                        >
-                            Web terminal
-                        </DropdownItem>
-                    {/if}
-                    {#if (target.kind === TargetKind.Vnc ||
-                        target.kind === TargetKind.Rdp) &&
-                        webClientsEnabled}
-                        <DropdownItem
-                            onclick={e => {
-                                openWebDesktopSession(target.id)
-                                e.preventDefault()
-                                e.stopPropagation()
-                            }}
-                        >
-                            Web desktop
-                        </DropdownItem>
-                    {/if}
+                {#if collapsible}
+                    <div class="dropdown-header">Groups</div>
                     <DropdownItem
-                        onclick={e => {
-                            showInstructions(target)
-                            e.preventDefault()
-                            e.stopPropagation()
-                        }}
+                        onclick={() =>
+                            collapsedTargetGroups.set(
+                                groups.map(g => g.group.id),
+                            )}
                     >
-                        Connection instructions
+                        Collapse all
                     </DropdownItem>
-                    {#if canEditTargets}
-                        <DropdownItem
-                            href={`/@warpgate/admin#/config/targets/${target.id}`}
-                            onclick={e => e.stopPropagation()}
-                        >
-                            Edit target
-                        </DropdownItem>
-                    {/if}
-                </DropdownMenu>
-            </Dropdown>
-        </a>
+                    <DropdownItem onclick={() => collapsedTargetGroups.set([])}>
+                        Expand all
+                    </DropdownItem>
+                {/if}
+            </DropdownMenu>
+        </Dropdown>
     {/snippet}
-</ItemList>
+</PageHeader>
+
+{#if $serverInfo?.setupState}
+    <GettingStarted setupState={$serverInfo?.setupState} />
+{/if}
+
+{#if openingTarget}
+    <Alert color="info" fade={false}>
+        Connecting to {openingTarget.name}. If this target needs approval, it
+        will start once an administrator approves it.
+    </Alert>
+{/if}
+
+{#if openError}
+    <Alert color="danger" fade={false}>{openError}</Alert>
+{/if}
+
+{#if loadError}
+    <Alert color="danger" fade={false}>{loadError}</Alert>
+{:else if !targets}
+    <DelayedSpinner />
+{:else if !targets.length}
+    <EmptyState
+        title="You don't have access to any targets yet"
+        hint={`Ask an administrator to give ${$serverInfo?.username ?? 'your account'} a role with the targets you need.`}
+    >
+        {#if ticketRequestsEnabled}
+            <a class="btn btn-primary" href="#/ticket-requests">
+                <Inbox size={16} />
+                Request access
+            </a>
+        {/if}
+    </EmptyState>
+{:else}
+    <div class="toolbar">
+        <label class="search">
+            <Search size={16} />
+            <input
+                type="search"
+                class="form-control"
+                placeholder="Search by name, host or group"
+                aria-label="Search targets"
+                bind:value={query}
+            >
+        </label>
+        {#if filterCounts.length > 1}
+            <div class="chips">
+                <button
+                    type="button"
+                    class="chip"
+                    class:active={filter === 'all'}
+                    aria-pressed={filter === 'all'}
+                    onclick={() => (filter = 'all')}
+                >
+                    All<span class="count">{targets.length}</span>
+                </button>
+                {#each filterCounts as chip (chip.id)}
+                    <button
+                        type="button"
+                        class="chip"
+                        class:active={filter === chip.id}
+                        aria-pressed={filter === chip.id}
+                        onclick={() => (filter = chip.id)}
+                    >
+                        {chip.label}<span class="count">{chip.count}</span>
+                    </button>
+                {/each}
+            </div>
+        {/if}
+    </div>
+
+    {#each groups as { group, items } (group.id)}
+        {@const collapsed = isCollapsed(group.id)}
+        <section class="group">
+            <div class="group-head">
+                {#if collapsible}
+                    <button
+                        type="button"
+                        class="group-toggle"
+                        aria-expanded={!collapsed}
+                        onclick={() => toggleGroup(group.id)}
+                    >
+                        {#if collapsed}
+                            <ChevronRight size={16} />
+                        {:else}
+                            <ChevronDown size={16} />
+                        {/if}
+                        <span
+                            class="dot"
+                            style:background={`var(--bs-${group.color.toLowerCase()})`}
+                            aria-hidden="true"
+                        ></span>
+                        <h2>{group.name}</h2>
+                        <span class="count">{items.length}</span>
+                    </button>
+                {:else}
+                    <span
+                        class="dot"
+                        style:background={`var(--bs-${group.color.toLowerCase()})`}
+                        aria-hidden="true"
+                    ></span>
+                    <h2>{group.name}</h2>
+                    <span class="count">{items.length}</span>
+                {/if}
+            </div>
+            {#if !collapsed}
+                <div class="grid">
+                    {#each items as target (target.id)}
+                        <TargetCard
+                            {target}
+                            busy={openingTarget?.id === target.id}
+                            open={t => (sheetTarget = t)}
+                            run={runPrimary}
+                        />
+                    {/each}
+                </div>
+            {/if}
+        </section>
+    {:else}
+        <div class="no-match">
+            {#if normalizedQuery}
+                No targets match “{query.trim()}”.
+            {:else}
+                No targets of this kind.
+            {/if}
+        </div>
+    {/each}
+{/if}
 
 {#if $serverInfo?.setupState && !$serverInfo.setupState.hasTargets}
     <EmptyState
@@ -359,57 +442,143 @@
     />
 {/if}
 
-<Modal
-    isOpen={!!instructionsTarget}
-    toggle={() => (instructionsTarget = undefined)}
-    size="lg"
->
-    <ModalBody>
-        {#if instructionsTarget}
-            <ConnectionInstructions
-                targetName={instructionsTarget.name}
-                username={$serverInfo?.username}
-                targetKind={instructionsTarget.kind ?? TargetKind.Ssh}
-                targetDefaultDatabaseName={instructionsTarget.kind ===
-                    TargetKind.MySql ||
-                instructionsTarget.kind === TargetKind.Postgres
-                    ? instructionsTarget.defaultDatabaseName
-                    : undefined}
-            />
-        {/if}
-    </ModalBody>
-    <ModalFooter>
-        {#if instructionsTarget?.kind === TargetKind.Ssh && webClientsEnabled}
-            {@const sshTarget = instructionsTarget}
-            <Button
-                color="primary"
-                class="d-flex align-items-center justify-content-center gap-2 modal-button"
-                onclick={() =>
-                    openInBrowser(sshTarget, () =>
-                        openWebSshSession(sshTarget.id),
-                    )}
-            >
-                <Fa icon={faTerminal} />
-                Web terminal
-            </Button>
-        {/if}
-        <Button
-            color="secondary"
-            class="modal-button"
-            block
-            on:click={() => {
-                instructionsTarget = undefined
-            }}
-        >
-            Close
-        </Button>
-    </ModalFooter>
-</Modal>
+{#if sheetTarget}
+    <ConnectionSheet
+        target={sheetTarget}
+        close={closeSheet}
+        {openWebSsh}
+        {openWebDesktop}
+        {openWebDb}
+        {openHttp}
+    />
+{/if}
 
 <style lang="scss">
-    .target-item {
+    .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+        margin-bottom: 24px;
+    }
+
+    .search {
+        flex: 1 1 260px;
+        position: relative;
         display: flex;
         align-items: center;
+        margin: 0;
+        color: var(--wg-muted);
+
+        :global(svg) {
+            position: absolute;
+            left: 12px;
+            pointer-events: none;
+        }
+
+        input {
+            width: 100%;
+            height: 42px;
+            padding: 0 12px 0 38px;
+            border-radius: 10px;
+            font-size: 15px;
+        }
+    }
+
+    .chips {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+    }
+
+    .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 999px;
+        border: 1px solid var(--wg-line-strong);
+        background: var(--wg-surface);
+        color: var(--wg-text);
+        font: 500 13px var(--wg-sans);
         cursor: pointer;
+
+        &:hover {
+            background: var(--wg-surface2);
+        }
+
+        &.active {
+            border-color: var(--wg-accent);
+            background: var(--wg-accent-soft);
+            color: var(--wg-accent-strong);
+        }
+
+        .count {
+            font: 500 11px var(--wg-mono);
+            opacity: 0.7;
+        }
+    }
+
+    .group {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-bottom: 24px;
+    }
+
+    .group-head,
+    .group-toggle {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+
+        h2 {
+            margin: 0;
+            font: 600 15px var(--wg-sans);
+            overflow-wrap: anywhere;
+        }
+
+        .count {
+            font: 400 13px var(--wg-mono);
+            color: var(--wg-muted);
+        }
+    }
+
+    .group-toggle {
+        background: none;
+        border: 0;
+        padding: 0;
+        margin-left: -2px;
+        color: var(--wg-text);
+        cursor: pointer;
+        text-align: left;
+
+        :global(svg) {
+            color: var(--wg-muted);
+            flex: none;
+        }
+    }
+
+    .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 99px;
+        flex: none;
+    }
+
+    .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+        gap: 12px;
+    }
+
+    .no-match {
+        padding: 48px 16px;
+        text-align: center;
+        color: var(--wg-muted);
+        border: 1px dashed var(--wg-line-strong);
+        border-radius: var(--wg-radius-lg);
     }
 </style>
