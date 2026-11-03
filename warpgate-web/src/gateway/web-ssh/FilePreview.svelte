@@ -4,6 +4,7 @@
         CircleAlert,
         Database,
         Download,
+        FileMusic,
         Table,
         Table2,
     } from '@lucide/svelte'
@@ -18,9 +19,13 @@
     import {
         formatModified,
         formatSize,
+        PREVIEW_KIND_LABELS,
         PREVIEW_LIMITS,
         previewKind,
     } from './format'
+    import DocxViewer from './preview/DocxViewer.svelte'
+    import PdfViewer from './preview/PdfViewer.svelte'
+    import SheetViewer from './preview/SheetViewer.svelte'
 
     interface Props {
         client: SftpClient
@@ -39,6 +44,10 @@
         | { state: 'binary' }
         | { state: 'text'; text: string }
         | { state: 'image'; url: string }
+        | { state: 'media'; kind: 'video' | 'audio'; url: string }
+        | { state: 'pdf'; url: string }
+        | { state: 'docx'; bytes: Uint8Array }
+        | { state: 'sheet'; bytes: Uint8Array }
         | {
               state: 'sqlite'
               bytes: Uint8Array
@@ -86,6 +95,19 @@
             view = { state: 'image', url: client.downloadUrl(path, true) }
             return
         }
+        // streamed by the browser / pdf.js, with range requests
+        if (k === 'video' || k === 'audio') {
+            view = {
+                state: 'media',
+                kind: k,
+                url: client.downloadUrl(path, true),
+            }
+            return
+        }
+        if (k === 'pdf') {
+            view = { state: 'pdf', url: client.downloadUrl(path, true) }
+            return
+        }
         view = { state: 'loading' }
         try {
             const bytes = await client.fetchBytes(
@@ -108,6 +130,10 @@
                 view = looksBinary(bytes)
                     ? { state: 'binary' }
                     : { state: 'text', text: new TextDecoder().decode(bytes) }
+                return
+            }
+            if (k === 'docx' || k === 'sheet') {
+                view = { state: k, bytes }
                 return
             }
             view = { state: 'sqlite', bytes, tables: null, summaryError: null }
@@ -152,10 +178,22 @@
         abort?.abort()
     })
 
+    function showError(message: string): void {
+        view = { state: 'error', message }
+    }
+
+    function mediaFailed(kind: 'video' | 'audio'): void {
+        showError(
+            `This ${kind} can't be played here: the browser doesn't support its format, or it couldn't be loaded. Download it to open it locally.`,
+        )
+    }
+
     async function openInViewer(bytes: Uint8Array): Promise<void> {
         opening = true
         try {
-            await openSqliteViewer(entry.name, bytes)
+            await openSqliteViewer(entry.name, bytes, {
+                aiSessionId: client.sessionId,
+            })
         } catch (e) {
             showToast(`Couldn't open the SQLite viewer: ${errorText(e)}`)
         } finally {
@@ -200,8 +238,7 @@
             This file is too large to preview here (limit
             {formatSize(view.limit)}
             for
-            {kind === 'sqlite' ? 'databases' : `${kind} files`}). Download it to
-            open it locally.
+            {PREVIEW_KIND_LABELS[kind]}). Download it to open it locally.
         </div>
     {:else if view.state === 'error'}
         <div class="placeholder error">
@@ -230,6 +267,36 @@
                     })}
             >
         </div>
+    {:else if view.state === 'media'}
+        {@const media = view}
+        <div class="media" class:audio={media.kind === 'audio'}>
+            {#if media.kind === 'video'}
+                <!-- svelte-ignore a11y_media_has_caption -->
+                <!-- biome-ignore lint/a11y/useMediaCaption: remote files come without captions -->
+                <video
+                    src={media.url}
+                    controls
+                    playsinline
+                    preload="metadata"
+                    onerror={() => mediaFailed('video')}
+                ></video>
+            {:else}
+                <div class="media-icon"><FileMusic size={40} /></div>
+                <!-- biome-ignore lint/a11y/useMediaCaption: remote files come without captions -->
+                <audio
+                    src={media.url}
+                    controls
+                    preload="metadata"
+                    onerror={() => mediaFailed('audio')}
+                ></audio>
+            {/if}
+        </div>
+    {:else if view.state === 'pdf'}
+        <PdfViewer url={view.url} onError={showError} />
+    {:else if view.state === 'docx'}
+        <DocxViewer bytes={view.bytes} onError={showError} />
+    {:else if view.state === 'sheet'}
+        <SheetViewer bytes={view.bytes} onError={showError} />
     {:else if view.state === 'sqlite'}
         {@const db = view}
         <div class="db">
@@ -420,6 +487,43 @@
             object-fit: contain;
             border-radius: 6px;
         }
+    }
+
+    .media {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        padding: 12px;
+        background: #000;
+
+        &.audio {
+            padding: 24px 16px;
+            background: var(--wg-bg);
+        }
+
+        video {
+            max-width: 100%;
+            max-height: 100%;
+            min-height: 0;
+        }
+
+        audio {
+            width: min(480px, 100%);
+        }
+    }
+
+    .media-icon {
+        width: 88px;
+        height: 88px;
+        border-radius: 22px;
+        display: grid;
+        place-items: center;
+        background: var(--wg-accent-soft);
+        color: var(--wg-accent-strong);
     }
 
     .db {

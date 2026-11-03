@@ -2,8 +2,12 @@ import {
     Database,
     FileArchive,
     FileCode,
+    FileMusic,
+    FileSpreadsheet,
     FileSymlink,
     FileText,
+    FileType,
+    FileVideoCamera,
     Folder,
     Image,
     ScrollText,
@@ -56,28 +60,69 @@ export function formatDuration(totalSeconds: number): string {
     return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`
 }
 
-export type PreviewKind = 'image' | 'sqlite' | 'text'
+export type PreviewKind =
+    | 'image'
+    | 'sqlite'
+    | 'pdf'
+    | 'docx'
+    | 'sheet'
+    | 'video'
+    | 'audio'
+    | 'text'
 
 const IMAGE_RE = /\.(png|jpe?g|gif|webp|svg|bmp|ico|avif)$/i
 const SQLITE_RE = /\.(db|sqlite3?)$/i
+const PDF_RE = /\.pdf$/i
+// legacy binary .doc isn't supported by the renderer
+const DOCX_RE = /\.(docx|docm|dotx)$/i
+const SHEET_RE = /\.(xlsx|xlsm|xlsb|xls|ods)$/i
+const VIDEO_RE = /\.(mp4|m4v|webm|mov|ogv)$/i
+const AUDIO_RE = /\.(mp3|wav|ogg|oga|m4a|flac|aac|opus)$/i
 const ARCHIVE_RE = /\.(tar|gz|tgz|zip|bz2|xz|zst|7z|rar)$/i
 const CODE_RE =
     /\.(py|js|mjs|ts|tsx|jsx|rs|go|rb|php|java|c|h|cpp|sh|bash|zsh|yml|yaml|toml|ini|conf|cfg|json|xml|html|css|scss|sql)$/i
 
+const MB = 1024 * 1024
+
+/**
+ * Largest file each kind of preview loads. Media streams from the server (with
+ * range requests for seeking), so it has no limit.
+ */
 export const PREVIEW_LIMITS: Record<PreviewKind, number> = {
-    text: 1024 * 1024,
-    image: 10 * 1024 * 1024,
-    sqlite: 50 * 1024 * 1024,
+    text: 1 * MB,
+    image: 10 * MB,
+    sqlite: 50 * MB,
+    pdf: 50 * MB,
+    docx: 30 * MB,
+    sheet: 30 * MB,
+    video: Number.POSITIVE_INFINITY,
+    audio: Number.POSITIVE_INFINITY,
 }
 
+/** Plural noun for a preview kind, as in "the limit for ___" */
+export const PREVIEW_KIND_LABELS: Record<PreviewKind, string> = {
+    text: 'text files',
+    image: 'images',
+    sqlite: 'databases',
+    pdf: 'PDFs',
+    docx: 'Word documents',
+    sheet: 'spreadsheets',
+    video: 'videos',
+    audio: 'audio files',
+}
+
+const KIND_PATTERNS: [PreviewKind, RegExp][] = [
+    ['image', IMAGE_RE],
+    ['sqlite', SQLITE_RE],
+    ['pdf', PDF_RE],
+    ['docx', DOCX_RE],
+    ['sheet', SHEET_RE],
+    ['video', VIDEO_RE],
+    ['audio', AUDIO_RE],
+]
+
 export function previewKind(name: string): PreviewKind {
-    if (IMAGE_RE.test(name)) {
-        return 'image'
-    }
-    if (SQLITE_RE.test(name)) {
-        return 'sqlite'
-    }
-    return 'text'
+    return KIND_PATTERNS.find(([, re]) => re.test(name))?.[0] ?? 'text'
 }
 
 export function entryIcon(entry: SftpEntry): typeof FileText {
@@ -93,6 +138,18 @@ export function entryIcon(entry: SftpEntry): typeof FileText {
     }
     if (SQLITE_RE.test(n)) {
         return Database
+    }
+    if (PDF_RE.test(n)) {
+        return FileType
+    }
+    if (SHEET_RE.test(n) || /\.(csv|tsv)$/i.test(n)) {
+        return FileSpreadsheet
+    }
+    if (VIDEO_RE.test(n)) {
+        return FileVideoCamera
+    }
+    if (AUDIO_RE.test(n)) {
+        return FileMusic
     }
     if (ARCHIVE_RE.test(n)) {
         return FileArchive

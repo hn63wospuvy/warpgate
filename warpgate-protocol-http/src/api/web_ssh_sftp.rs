@@ -17,7 +17,7 @@ use poem_openapi::param::{Path, Query as OaQuery};
 use poem_openapi::payload::Json;
 use poem_openapi::{ApiResponse, Object, OpenApi};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncReadExt, DuplexStream, ReadBuf, Take};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, DuplexStream, ReadBuf, Take};
 use tracing::{Instrument, info, warn};
 use uuid::Uuid;
 use warpgate_admin::api::cluster_proxy::{
@@ -464,12 +464,77 @@ pub struct UploadParams {
     overwrite: Option<String>,
 }
 
+/// What a download's `Range` header asks for, against a file of a known size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ByteRange {
+    /// No (usable) range: the whole file, with `200 OK`
+    Full,
+    /// Bytes `start..=end`, with `206 Partial Content`
+    Partial { start: u64, end: u64 },
+    /// A well-formed range lying past the end of the file: `416 Range Not Satisfiable`
+    Unsatisfiable,
+}
+
+/// Parses a single-range `Range` header (`bytes=a-b`, `bytes=a-`, `bytes=-n`).
+///
+/// Anything else is ignored and the whole file served, as RFC 9110 allows: malformed
+/// headers, other units, and multiple ranges (which would need a multipart body —
+/// media players never ask for them).
+fn parse_byte_range(header: Option<&str>, size: u64) -> ByteRange {
+    let Some(spec) = header.map(str::trim).and_then(|h| {
+        let (unit, spec) = h.split_once('=')?;
+        unit.trim().eq_ignore_ascii_case("bytes").then_some(spec)
+    }) else {
+        return ByteRange::Full;
+    };
+    if spec.contains(',') {
+        return ByteRange::Full;
+    }
+    let Some((first, last)) = spec.split_once('-') else {
+        return ByteRange::Full;
+    };
+    let (first, last) = (first.trim(), last.trim());
+    let parse = |s: &str| {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse::<u64>().ok())
+            .flatten()
+    };
+    match (first.is_empty(), parse(first), parse(last)) {
+        // suffix: the last `n` bytes
+        (true, _, Some(n)) => {
+            if n == 0 || size == 0 {
+                ByteRange::Unsatisfiable
+            } else {
+                ByteRange::Partial {
+                    start: size.saturating_sub(n),
+                    end: size - 1,
+                }
+            }
+        }
+        (false, Some(start), end) if last.is_empty() || end.is_some() => {
+            if end.is_some_and(|end| end < start) {
+                ByteRange::Full
+            } else if start >= size {
+                ByteRange::Unsatisfiable
+            } else {
+                ByteRange::Partial {
+                    start,
+                    end: end.map_or(size - 1, |end| end.min(size - 1)),
+                }
+            }
+        }
+        _ => ByteRange::Full,
+    }
+}
+
 /// A download body: keeps the session (and the user's HTTP session) alive while it streams
 /// and logs the outcome when the transfer ends.
 struct DownloadStream<R> {
     inner: R,
     expected: u64,
     sent: u64,
+    /// `Content-Range` value of a partial response, logged alongside
+    range: Option<String>,
     session: Arc<WebSshSession>,
     path: String,
     _sftp: Arc<SftpChannel>,
@@ -495,6 +560,7 @@ impl<R: AsyncRead + Unpin> AsyncRead for DownloadStream<R> {
 impl<R> Drop for DownloadStream<R> {
     fn drop(&mut self) {
         let session = &self.session;
+        let range = self.range.as_deref().unwrap_or("");
         if self.sent >= self.expected {
             info!(
                 session=%session.id(),
@@ -503,7 +569,21 @@ impl<R> Drop for DownloadStream<R> {
                 target=%session.target_name(),
                 path=%self.path,
                 bytes=self.sent,
+                %range,
                 "SFTP download finished"
+            );
+        } else if self.range.is_some() {
+            // media players routinely abandon range requests when seeking
+            info!(
+                session=%session.id(),
+                session_username=%session.username(),
+                user=%session.username(),
+                target=%session.target_name(),
+                path=%self.path,
+                bytes=self.sent,
+                expected=self.expected,
+                %range,
+                "SFTP partial download ended early"
             );
         } else {
             warn!(
@@ -532,10 +612,30 @@ pub async fn sftp_download_handler(
     session_keepalive: Option<Data<&SessionKeepalive>>,
 ) -> poem::Result<Response> {
     let session_id = UserSessionId(session_id);
+    // `If-Range` is only honoured with a validator we never hand out, so a range
+    // conditioned on one can't be trusted to match: serve the whole file then.
+    let range = if req.headers().contains_key(header::IF_RANGE) {
+        None
+    } else {
+        req.headers()
+            .get(header::RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned)
+    };
     let owner = web_client_session_owner(&ctx, session_id).await?;
+    // a peer gets the original `Range` header forwarded and answers it itself
     proxy_or_serve(&ctx, req, owner, None::<&()>, || async {
         Ok(
-            match serve_download(&ctx, &manager, session_id, params, session_keepalive).await {
+            match serve_download(
+                &ctx,
+                &manager,
+                session_id,
+                params,
+                range.as_deref(),
+                session_keepalive,
+            )
+            .await
+            {
                 Ok(response) => response,
                 Err(error) => error.into_response(),
             },
@@ -549,6 +649,7 @@ async fn serve_download(
     manager: &WebSshClientManager,
     session_id: UserSessionId,
     params: DownloadParams,
+    range: Option<&str>,
     session_keepalive: Option<Data<&SessionKeepalive>>,
 ) -> Result<Response, OpError> {
     let inline = query_flag(params.inline.as_deref());
@@ -557,13 +658,50 @@ async fn serve_download(
     let sftp = session.sftp().await?;
 
     let opened = sftp.open_read(&params.path).await;
-    log_action(
-        &session,
-        "download",
-        &params.path,
-        &opened.as_ref().map(|_| ()).map_err(Clone::clone),
-    );
-    let (file, size) = opened?;
+    let (mut file, size) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            log_action(&session, "download", &params.path, &Err(error.clone()));
+            return Err(error.into());
+        }
+    };
+
+    let range = parse_byte_range(range, size);
+    if range == ByteRange::Unsatisfiable {
+        return Ok(Response::builder()
+            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+            .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CACHE_CONTROL, "no-store")
+            .finish());
+    }
+    let (start, length, content_range) = match range {
+        ByteRange::Partial { start, end } => (
+            start,
+            end - start + 1,
+            Some(format!("bytes {start}-{end}/{size}")),
+        ),
+        _ => (0, size, None),
+    };
+    if start > 0 {
+        file.seek(std::io::SeekFrom::Start(start))
+            .await
+            .map_err(|error| SftpError::Internal(format!("Seek failed: {error}")))?;
+    }
+    // ranged requests (a media player seeking) are only logged at their start, with
+    // the range, so a whole video doesn't log a "download" per seek at warn level
+    match &content_range {
+        None => log_action(&session, "download", &params.path, &Ok(())),
+        Some(content_range) => info!(
+            session=%session.id(),
+            session_username=%session.username(),
+            user=%session.username(),
+            target=%session.target_name(),
+            path=%params.path,
+            range=%content_range,
+            "SFTP download"
+        ),
+    }
 
     let filename = basename(&params.path).to_owned();
     let content_type = if inline {
@@ -572,9 +710,10 @@ async fn serve_download(
         "application/octet-stream".into()
     };
     let body: DownloadBody = DownloadStream {
-        inner: file.take(size),
-        expected: size,
+        inner: file.take(length),
+        expected: length,
         sent: 0,
+        range: content_range.clone(),
         session,
         path: params.path,
         _sftp: sftp,
@@ -583,15 +722,23 @@ async fn serve_download(
     };
 
     let mut response = Response::builder()
-        .status(StatusCode::OK)
+        .status(if content_range.is_some() {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        })
         .header(header::CONTENT_TYPE, content_type)
-        .header(header::CONTENT_LENGTH, size)
+        .header(header::CONTENT_LENGTH, length)
+        .header(header::ACCEPT_RANGES, "bytes")
         .header(
             header::CONTENT_DISPOSITION,
             content_disposition(inline, &filename),
         )
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    if let Some(content_range) = content_range {
+        response = response.header(header::CONTENT_RANGE, content_range);
+    }
     if inline && !filename.to_ascii_lowercase().ends_with(".pdf") {
         // never let remote content script against the Warpgate origin
         response = response.header(header::CONTENT_SECURITY_POLICY, "sandbox");
@@ -1000,6 +1147,38 @@ mod tests {
             assert_eq!(out, b"data");
             assert_eq!(result.is_ok(), complete);
         }
+    }
+
+    #[test]
+    fn parses_byte_ranges() {
+        use ByteRange::{Full, Partial, Unsatisfiable};
+        let p = |h: &str, size| parse_byte_range(Some(h), size);
+        assert_eq!(parse_byte_range(None, 100), Full);
+        assert_eq!(p("bytes=0-", 100), Partial { start: 0, end: 99 });
+        assert_eq!(p("bytes=10-19", 100), Partial { start: 10, end: 19 });
+        assert_eq!(p("Bytes = 10 - 19 ", 100), Partial { start: 10, end: 19 });
+        assert_eq!(p("bytes=90-", 100), Partial { start: 90, end: 99 });
+        assert_eq!(p("bytes=90-1000", 100), Partial { start: 90, end: 99 });
+        assert_eq!(p("bytes=99-99", 100), Partial { start: 99, end: 99 });
+        assert_eq!(p("bytes=-10", 100), Partial { start: 90, end: 99 });
+        assert_eq!(p("bytes=-1000", 100), Partial { start: 0, end: 99 });
+        // past the end
+        assert_eq!(p("bytes=100-", 100), Unsatisfiable);
+        assert_eq!(p("bytes=100-200", 100), Unsatisfiable);
+        assert_eq!(p("bytes=-0", 100), Unsatisfiable);
+        assert_eq!(p("bytes=0-", 0), Unsatisfiable);
+        assert_eq!(p("bytes=-5", 0), Unsatisfiable);
+        // ignored: whole file
+        assert_eq!(p("bytes=0-1,5-6", 100), Full);
+        assert_eq!(p("bytes=20-10", 100), Full);
+        assert_eq!(p("items=0-10", 100), Full);
+        assert_eq!(p("bytes=abc", 100), Full);
+        assert_eq!(p("bytes=-", 100), Full);
+        assert_eq!(p("bytes=+1-2", 100), Full);
+        assert_eq!(p("bytes=1-+2", 100), Full);
+        assert_eq!(p("bytes=1--2", 100), Full);
+        assert_eq!(p("bytes 0-10", 100), Full);
+        assert_eq!(p("bytes=99999999999999999999-", 100), Full);
     }
 
     #[test]
