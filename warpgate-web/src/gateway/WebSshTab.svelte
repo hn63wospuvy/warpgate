@@ -1,8 +1,9 @@
 <script lang="ts" module>
     export const THEME = {
-        foreground: '#cacaca',
-        background: '#171717',
-        cursor: '#bbbbbb',
+        // Matches --wg-term-bg / --wg-term-fg / --wg-term-accent
+        foreground: '#cfd3cc',
+        background: '#0c0e0f',
+        cursor: '#7fd1b9',
         colors: [
             '#000000',
             '#ff615a',
@@ -35,6 +36,7 @@
     import { Terminal } from '@xterm/xterm'
     import { onDestroy } from 'svelte'
     import * as Zmodem from 'zmodem.js'
+    import { parseOsc7 } from './web-ssh/format'
 
     enum ZmodemFeedResult {
         Consumed = 'consumed',
@@ -225,6 +227,8 @@
         onInput: (data: Uint8Array) => void
         onResize: (cols: number, rows: number) => void
         onTitleChange: (title: string) => void
+        /** Shell working directory, as reported via OSC 7 */
+        onCwdChange?: (path: string) => void
     }
 
     let {
@@ -234,7 +238,11 @@
         onInput,
         onResize,
         onTitleChange,
+        onCwdChange,
     }: Props = $props()
+
+    const TERMINAL_FONT =
+        '"JetBrains Mono", monospace-fallback, ui-monospace, monospace'
 
     const terminal = new Terminal({
         allowProposedApi: true,
@@ -260,7 +268,8 @@
             brightCyan: THEME.colors[14],
             brightWhite: THEME.colors[15],
         },
-        fontFamily: 'monospace-fallback, monospace',
+        fontFamily: TERMINAL_FONT,
+        lineHeight: 1.15,
     })
 
     const fitAddon = new FitAddon()
@@ -276,6 +285,14 @@
         onInput(inputEncoder.encode(data))
     })
     terminal.onTitleChange(t => onTitleChange(t))
+    // OSC 7 (`ESC ] 7 ; file://host/path BEL`) lets the files panel follow the shell
+    terminal.parser.registerOscHandler(7, data => {
+        const path = parseOsc7(data)
+        if (path) {
+            onCwdChange?.(path)
+        }
+        return true
+    })
     terminal.loadAddon(new Unicode11Addon())
     terminal.unicode.activeVersion = '11'
 
@@ -309,23 +326,40 @@
         onResize(terminal.cols, terminal.rows)
     }
 
+    export function focus(): void {
+        terminal.focus()
+    }
+
     export function getSize(): { cols: number; rows: number } {
         return { cols: terminal.cols, rows: terminal.rows }
     }
 
     function mountTerminal(el: HTMLDivElement) {
-        terminal.open(el)
-        requestAnimationFrame(() => {
-            fitAddon.fit()
-            onResize(terminal.cols, terminal.rows)
-            if (active) {
-                terminal.focus()
+        // Open only once the web font is available so xterm measures the right glyph size
+        const fontReady = Promise.race([
+            document.fonts?.load(`${fontSize}px "JetBrains Mono"`),
+            new Promise(resolve => setTimeout(resolve, 1500)),
+        ]).catch(() => null)
+        fontReady.then(() => {
+            if (disposed) {
+                return
             }
+            terminal.open(el)
+            requestAnimationFrame(() => {
+                fitAddon.fit()
+                onResize(terminal.cols, terminal.rows)
+                if (active) {
+                    terminal.focus()
+                }
+            })
         })
         return { destroy() {} }
     }
 
+    let disposed = false
+
     onDestroy(() => {
+        disposed = true
         zmodem.destroy()
         terminal.dispose()
     })
@@ -364,7 +398,7 @@
 
     :global(.xterm) {
         height: 100%;
-        padding: 7px 10px;
+        padding: 12px 6px 6px 16px;
     }
 
     :global(.xterm-viewport) {
