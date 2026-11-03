@@ -7,6 +7,7 @@ pub mod classify;
 pub mod conn;
 pub mod error;
 pub mod manager;
+pub mod redact;
 pub mod session;
 pub mod types;
 

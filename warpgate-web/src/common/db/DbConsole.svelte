@@ -8,6 +8,7 @@
         Download,
         Eye,
         History,
+        Info,
         LoaderCircle,
         Play,
         Power,
@@ -64,6 +65,7 @@
     let result = $state<DbQueryResult | null>(null)
     let resultName = $state('query')
     let confirmSql = $state<string | null>(null)
+    let confirmMessage = $state<string | null>(null)
 
     let view = $state<'results' | 'structure'>('results')
     let structure = $state<DbTableStructure | null>(null)
@@ -163,6 +165,7 @@
             const r = await adapter.query(text, { confirm })
             if (r.kind === 'needs_confirmation') {
                 confirmSql = text
+                confirmMessage = r.message
                 return
             }
             result = r
@@ -478,8 +481,8 @@
                 <div class="confirm-strip" role="alert">
                     <TriangleAlert size={16} />
                     <span
-                        >This statement changes data on a production database.
-                        Run it anyway?</span
+                        >{confirmMessage ??
+                            'This statement changes data on a production database. Run it anyway?'}</span
                     >
                     <button
                         type="button"
@@ -537,6 +540,23 @@
             </div>
 
             {#if view === 'results'}
+                {#if result &&
+                    result.kind !== 'error' &&
+                    (result.message || result.cells_truncated)}
+                    <div class="result-notes">
+                        {#if result.message}
+                            <p class="result-note" role="status">
+                                <Info size={13} />{result.message}
+                            </p>
+                        {/if}
+                        {#if result.cells_truncated}
+                            <p class="result-note">
+                                <Info size={13} />Some long values were
+                                shortened
+                            </p>
+                        {/if}
+                    </div>
+                {/if}
                 {#if result?.kind === 'error'}
                     <div class="msg-box error">
                         {result.message ?? 'Query failed.'}
@@ -544,8 +564,7 @@
                 {:else if result?.kind === 'ok'}
                     <div class="msg-box ok">
                         <CircleCheck size={16} />
-                        {result.message ??
-                            `${result.rows_affected ?? 0} row${result.rows_affected === 1 ? '' : 's'} affected`}
+                        {`${result.rows_affected ?? 0} row${result.rows_affected === 1 ? '' : 's'} affected`}
                     </div>
                 {:else if result?.kind === 'rows' && result.rows.length === 0}
                     <div class="empty">Query returned no rows.</div>
@@ -1221,6 +1240,31 @@
                 color: var(--wg-ok);
                 flex: none;
             }
+        }
+    }
+
+    .result-notes {
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 6px 14px;
+        border-bottom: 1px solid var(--wg-line);
+        background: var(--wg-surface);
+    }
+
+    .result-note {
+        margin: 0;
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        color: var(--wg-muted);
+        font-size: 12px;
+        line-height: 1.5;
+
+        :global(svg) {
+            flex: none;
+            margin-top: 3px;
         }
     }
 

@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -11,8 +12,9 @@ use warpgate_core::{SecretBackendRegistry, WarpgateServerHandle};
 use warpgate_web_clients_common::ManagedSession;
 
 use crate::classify::analyze;
-use crate::conn::{ConnectionInfo, DbConnection, DbTarget, STATEMENT_TIMEOUT};
+use crate::conn::{ConnectionInfo, DbConnection, DbTarget, ReadOnlyRun, STATEMENT_TIMEOUT};
 use crate::error::WebDbError;
+use crate::redact::redact_secrets;
 use crate::types::{
     DbQueryRequest, DbQueryResult, DbQueryResultKind, DbSessionInfo, DbTable, DbTableStructure,
 };
@@ -22,6 +24,14 @@ pub const MAX_ROWS_CAP: u32 = 5000;
 
 /// Client-side backstop over the server-side statement timeout
 const CLIENT_TIMEOUT: Duration = STATEMENT_TIMEOUT.saturating_add(Duration::from_secs(5));
+
+/// Told to the user with the next query result after the connection was dropped
+pub const STATE_RESET_NOTICE: &str = "The database connection was reset: session state (open transactions, SET variables, temporary tables) was lost.";
+
+const NEEDS_CONFIRMATION: &str =
+    "This is a production database and the statement may modify data. Confirm to run it.";
+
+const WROTE_IN_READ_ONLY: &str = "This is a production database and the statement tried to modify data (it was stopped; nothing was changed). Confirm to run it.";
 
 pub struct WebDbSession {
     id: UserSessionId,
@@ -37,6 +47,8 @@ pub struct WebDbSession {
 
     /// `None` after the link broke; reopened on next use
     conn: Mutex<Option<DbConnection>>,
+    /// The connection was dropped since the last query result said so
+    state_reset: AtomicBool,
     info: std::sync::Mutex<ConnectionInfo>,
     last_activity: std::sync::Mutex<Instant>,
     span: Span,
@@ -67,6 +79,7 @@ impl WebDbSession {
             _server_handle: server_handle,
             cancel,
             conn: Mutex::new(Some(conn)),
+            state_reset: AtomicBool::new(false),
             info: std::sync::Mutex::new(info),
             last_activity: std::sync::Mutex::new(Instant::now()),
             span,
@@ -123,13 +136,18 @@ impl WebDbSession {
             let database = Some(self.current_database()).filter(|db| !db.is_empty());
             let reconnect =
                 DbConnection::connect(&self.target, database.as_deref(), &*self.secrets);
-            let conn = tokio::select! {
+            let mut conn = tokio::select! {
                 () = self.cancel.cancelled() => return Err(WebDbError::Closed),
                 conn = tokio::time::timeout(CLIENT_TIMEOUT, reconnect) => {
                     conn.map_err(|_| WebDbError::Timeout)??
                 }
             };
             info!("Reconnected to the target");
+            // a SET search_path is gone with the old connection
+            match tokio::time::timeout(CLIENT_TIMEOUT, conn.info()).await {
+                Ok(Ok(info)) => *self.info.lock().unwrap_or_else(PoisonError::into_inner) = info,
+                _ => warn!("Could not refresh the session info"),
+            }
             *guard = Some(conn);
         }
         Ok(guard)
@@ -156,9 +174,17 @@ impl WebDbSession {
             && error.breaks_connection()
         {
             warn!(%error, "Dropping the target connection");
-            *guard = None;
+            self.drop_connection(&mut guard);
         }
         result
+    }
+
+    /// Drops the connection (the next use reconnects) and remembers to tell
+    /// the user that session state is gone
+    fn drop_connection(&self, conn: &mut Option<DbConnection>) {
+        if conn.take().is_some() {
+            self.state_reset.store(true, Ordering::SeqCst);
+        }
     }
 
     async fn refresh_info(&self) {
@@ -191,9 +217,20 @@ impl WebDbSession {
     }
 
     pub async fn query(&self, request: DbQueryRequest) -> DbQueryResult {
-        self.query_inner(request)
+        let mut result = self
+            .query_inner(request)
             .instrument(self.span.clone())
-            .await
+            .await;
+        // A confirmation prompt doesn't show messages; keep the notice for later
+        if result.kind != DbQueryResultKind::NeedsConfirmation
+            && self.state_reset.swap(false, Ordering::SeqCst)
+        {
+            result.message = Some(match result.message.take() {
+                Some(message) => format!("{}. {STATE_RESET_NOTICE}", message.trim_end_matches('.')),
+                None => STATE_RESET_NOTICE.to_owned(),
+            });
+        }
+        result
     }
 
     async fn query_inner(&self, request: DbQueryRequest) -> DbQueryResult {
@@ -233,42 +270,69 @@ impl WebDbSession {
         }
 
         let database = self.current_database();
-        if self.target.production() && !analysis.read_only && !confirmed {
+        let redacted = redact_secrets(&sql, self.target.dialect());
+        let production = self.target.production();
+        if production && !analysis.read_only && !confirmed {
             info!(
                 user = %self.username,
                 target = %self.target_name,
                 %database,
-                %sql,
+                sql = %redacted,
                 "Statement held for confirmation on a production target"
             );
             return DbQueryResult::message(
                 DbQueryResultKind::NeedsConfirmation,
-                "This is a production database and the statement may modify data. Confirm to run it.",
+                NEEDS_CONFIRMATION,
                 elapsed_ms(),
             );
         }
 
         let read_only = analysis.read_only;
+        // Defence in depth: on production, what the classifier calls read-only
+        // also runs in a read-only transaction
+        let guarded = production && read_only;
         let result = self
             .with_connection(|conn| {
                 let sql = sql.clone();
-                Box::pin(async move { conn.run(&sql, max_rows, read_only).await })
+                Box::pin(async move {
+                    if guarded {
+                        conn.run_read_only(&sql, max_rows).await
+                    } else {
+                        conn.run(&sql, max_rows, read_only)
+                            .await
+                            .map(ReadOnlyRun::Done)
+                    }
+                })
             })
             .await;
         let elapsed_ms = elapsed_ms();
 
         let output = match result {
-            Ok(output) => output,
+            Ok(ReadOnlyRun::Done(output)) => output,
+            Ok(ReadOnlyRun::WouldWrite) => {
+                info!(
+                    user = %self.username,
+                    target = %self.target_name,
+                    %database,
+                    sql = %redacted,
+                    "Statement held for confirmation on a production target: it tried to write in a read-only transaction"
+                );
+                return DbQueryResult::message(
+                    DbQueryResultKind::NeedsConfirmation,
+                    WROTE_IN_READ_ONLY,
+                    elapsed_ms,
+                );
+            }
             Err(error) => {
                 let message = error.to_string();
                 info!(
                     user = %self.username,
                     target = %self.target_name,
                     %database,
-                    %sql,
+                    sql = %redacted,
                     elapsed_ms,
                     confirmed,
-                    error = %message,
+                    error = %redacted.scrub(&message),
                     "SQL statement failed"
                 );
                 return DbQueryResult::message(DbQueryResultKind::Error, message, elapsed_ms);
@@ -280,17 +344,18 @@ impl WebDbSession {
             user = %self.username,
             target = %self.target_name,
             %database,
-            %sql,
+            sql = %redacted,
             rows,
             rows_affected = output.rows_affected,
             elapsed_ms,
             confirmed,
+            read_only_transaction = output.read_only_enforced,
             "SQL statement executed"
         );
 
         if output.connection_dirty {
-            warn!("Could not drain a truncated result; dropping the target connection");
-            *self.conn.lock().await = None;
+            warn!("The target connection is in an unknown state; dropping it");
+            self.drop_connection(&mut *self.conn.lock().await);
         } else if !read_only {
             // USE / SET search_path may have moved the session
             self.refresh_info().await;
@@ -302,6 +367,7 @@ impl WebDbSession {
                 columns,
                 rows: output.rows,
                 truncated: output.truncated,
+                cells_truncated: output.cells_truncated,
                 rows_affected: (!read_only).then_some(output.rows_affected),
                 elapsed_ms,
                 message: None,
@@ -311,6 +377,7 @@ impl WebDbSession {
                 columns: vec![],
                 rows: vec![],
                 truncated: false,
+                cells_truncated: false,
                 rows_affected: Some(output.rows_affected),
                 elapsed_ms,
                 message: None,

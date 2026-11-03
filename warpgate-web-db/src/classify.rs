@@ -2,10 +2,18 @@
 //! statements a request holds, and whether its statement is read-only.
 //!
 //! This is deliberately a tokenizer, not a parser. It only has to find statement
-//! boundaries and keywords outside of string literals, quoted identifiers and
-//! comments, and it errs on the side of "not read-only" whenever it is unsure:
-//! a false "write" costs the user one confirmation click on a production target,
-//! a false "read-only" runs a write without one.
+//! boundaries, keywords and function calls outside of string literals, quoted
+//! identifiers and comments, and it errs on the side of "not read-only" whenever
+//! it is unsure: a false "write" costs the user one confirmation click on a
+//! production target, a false "read-only" runs a write without one.
+//!
+//! The classifier is the first of two guards: on production targets a statement
+//! classified read-only also runs in a read-only transaction (see
+//! [`crate::conn::DbConnection::run_read_only`]), which catches what a lexical
+//! check cannot see (user-defined functions that write, triggers, views over
+//! volatile functions). Side effects a read-only transaction does *not* stop
+//! (signalling backends, advisory locks, sequences, `set_config`, sleeping,
+//! reading server files) are what [`SIDE_EFFECT_FUNCTIONS`] is for.
 //!
 //! String literal lexing depends on server settings that the session can change
 //! (`standard_conforming_strings`, `NO_BACKSLASH_ESCAPES`, `ANSI_QUOTES`), so the
@@ -46,6 +54,116 @@ const EXPLAIN_WRITE_TARGETS: &[&str] = &[
     "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "EXECUTE", "DECLARE", "REPLACE", "CALL",
 ];
 
+/// Built-in functions with side effects, for both dialects (a name that only
+/// exists in one of them is harmless in the other). A call to any of them makes
+/// a statement a write, however it is spelled: case-insensitively, as a quoted
+/// identifier (`"nextval"(…)`) and schema-qualified (`pg_catalog.nextval(…)`,
+/// only the last name part is matched). A trailing `*` matches a name prefix.
+///
+/// Most of these are *not* stopped by a read-only transaction, so this list is
+/// the only guard against them; functions that write table data (or anything
+/// user-defined) are caught by the read-only transaction instead.
+pub const SIDE_EFFECT_FUNCTIONS: &[&str] = &[
+    // --- PostgreSQL ---
+    // Other sessions and the server process
+    "PG_TERMINATE_BACKEND",
+    "PG_CANCEL_BACKEND",
+    "PG_RELOAD_CONF",
+    "PG_ROTATE_LOGFILE",
+    "PG_LOG_BACKEND_MEMORY_CONTEXTS",
+    "PG_PROMOTE",
+    // Session settings
+    "SET_CONFIG",
+    // Sequences (`nextval` also fails in a read-only transaction, `setval` too,
+    // but both are listed so they need confirmation everywhere)
+    "NEXTVAL",
+    "SETVAL",
+    // Transaction IDs (assigning one is a write of sorts)
+    "TXID_CURRENT",
+    "PG_CURRENT_XACT_ID",
+    // Advisory locks: pg_advisory_lock*, pg_advisory_xact_lock*, *_unlock*,
+    // pg_try_advisory_*
+    "PG_ADVISORY_*",
+    "PG_TRY_ADVISORY_*",
+    // Large objects: lo_import / lo_export touch server files, the rest create,
+    // write or delete objects
+    "LO_*",
+    // Remote connections / remote statements
+    "DBLINK*",
+    // WAL, backups, replication slots and origins
+    "PG_SWITCH_WAL",
+    "PG_SWITCH_XLOG",
+    "PG_CREATE_*", // pg_create_{physical,logical}_replication_slot, pg_create_restore_point
+    "PG_COPY_*",   // pg_copy_{physical,logical}_replication_slot
+    "PG_DROP_REPLICATION_SLOT",
+    "PG_REPLICATION_SLOT_ADVANCE",
+    "PG_REPLICATION_ORIGIN_*",
+    "PG_LOGICAL_SLOT_GET_*", // consumes changes from the slot
+    "PG_LOGICAL_EMIT_MESSAGE",
+    "PG_WAL_REPLAY_*",
+    "PG_XLOG_REPLAY_*",
+    "PG_START_BACKUP",
+    "PG_STOP_BACKUP",
+    "PG_BACKUP_START",
+    "PG_BACKUP_STOP",
+    // Statistics resets
+    "PG_STAT_RESET*",
+    "PG_STAT_STATEMENTS_RESET",
+    // Server files (pg_ls_dir, pg_ls_logdir, …; adminpack's pg_file_write, …)
+    "PG_READ_FILE",
+    "PG_READ_BINARY_FILE",
+    "PG_LS_*",
+    "PG_STAT_FILE",
+    "PG_FILE_*",
+    // Holding the connection
+    "PG_SLEEP*",
+    // Notifications to other sessions
+    "PG_NOTIFY",
+    // Run their argument as a query, which may be a write
+    "QUERY_TO_XML*",
+    "CURSOR_TO_XML*",
+    // Catalog maintenance
+    "PG_IMPORT_SYSTEM_COLLATIONS",
+    "BINARY_UPGRADE_*",
+    // --- MySQL / MariaDB ---
+    // User-level locks
+    "GET_LOCK",
+    "RELEASE_LOCK",
+    "RELEASE_ALL_LOCKS",
+    "SERVICE_GET_READ_LOCKS",
+    "SERVICE_GET_WRITE_LOCKS",
+    "SERVICE_RELEASE_LOCKS",
+    // Holding the connection / burning server CPU
+    "SLEEP",
+    "BENCHMARK",
+    // Server files
+    "LOAD_FILE",
+    // Waiting on replication
+    "MASTER_POS_WAIT",
+    "SOURCE_POS_WAIT",
+    "WAIT_FOR_EXECUTED_GTID_SET",
+    "WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS",
+    // Server administration UDFs
+    "GROUP_REPLICATION_*",
+    "ASYNCHRONOUS_CONNECTION_FAILOVER_*",
+    "AUDIT_LOG_*",
+    "KEYRING_KEY_*",
+    "VERSION_TOKENS_*",
+    // MariaDB sequences use NEXTVAL / SETVAL above, and `NEXT VALUE FOR s`
+    // (handled separately)
+];
+
+/// `name` (any case) is in [`SIDE_EFFECT_FUNCTIONS`]
+pub fn is_side_effect_function(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    SIDE_EFFECT_FUNCTIONS
+        .iter()
+        .any(|entry| match entry.strip_suffix('*') {
+            Some(prefix) => name.starts_with(prefix),
+            None => name == *entry,
+        })
+}
+
 pub fn analyze(sql: &str, dialect: Dialect) -> Result<Analysis, AnalysisError> {
     let mut combined: Option<Analysis> = None;
     for lexing in Lexing::all(dialect) {
@@ -54,6 +172,7 @@ pub fn analyze(sql: &str, dialect: Dialect) -> Result<Analysis, AnalysisError> {
         let Ok(tokens) = tokenize(sql, dialect, *lexing) else {
             continue;
         };
+        let tokens: Vec<Token> = tokens.into_iter().map(|t| t.token).collect();
         let analysis = analyze_tokens(&tokens);
         combined = Some(match combined {
             None => analysis,
@@ -67,21 +186,37 @@ pub fn analyze(sql: &str, dialect: Dialect) -> Result<Analysis, AnalysisError> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token {
+pub(crate) enum Token {
     /// Unquoted identifier or keyword, uppercased
     Word(String),
+    /// A quoted identifier (`"x"`, `` `x` ``; also MySQL's `"x"` strings, which
+    /// are identifiers under `ANSI_QUOTES`), uppercased, or `None` when the name
+    /// can't be known lexically (`U&"…"` escapes)
+    QuotedIdent(Option<String>),
+    /// String literal: `'…'`, `E'…'`, `U&'…'`, `$tag$…$tag$`
+    Literal,
     Semicolon,
     LParen,
     RParen,
-    /// Literals, quoted identifiers, operators, numbers, parameters
+    /// Single-character operator or punctuation
+    Op(char),
+    /// Numbers, parameters
     Other,
     /// Code whose meaning depends on the server version (MySQL `/*! ... */`)
     Opaque,
 }
 
+/// A token and its char range in the input
+#[derive(Debug, Clone)]
+pub(crate) struct Spanned {
+    pub token: Token,
+    pub start: usize,
+    pub end: usize,
+}
+
 /// How backslashes behave inside quotes.
 #[derive(Debug, Clone, Copy)]
-struct Lexing {
+pub(crate) struct Lexing {
     /// Backslash escapes inside `'...'`
     single_quote_escapes: bool,
     /// Backslash escapes inside `"..."`
@@ -89,7 +224,7 @@ struct Lexing {
 }
 
 impl Lexing {
-    const fn all(dialect: Dialect) -> &'static [Self] {
+    pub(crate) const fn all(dialect: Dialect) -> &'static [Self] {
         match dialect {
             // standard_conforming_strings on / off; "..." is always an identifier
             Dialect::Postgres => &[
@@ -173,6 +308,23 @@ impl Lexer<'_> {
         }
     }
 
+    /// Skips a quoted identifier starting at `self.pos` and returns its name
+    /// (doubled quotes collapsed), uppercased.
+    fn quoted_ident(&mut self, quote: char, backslash: bool) -> Result<String, AnalysisError> {
+        let start = self.pos;
+        self.skip_quoted(quote, backslash)?;
+        let inner: String = self
+            .chars
+            .get(start + 1..self.pos - 1)
+            .unwrap_or_default()
+            .iter()
+            .collect();
+        let doubled = format!("{quote}{quote}");
+        Ok(inner
+            .replace(&doubled, &quote.to_string())
+            .to_ascii_uppercase())
+    }
+
     /// Skips a `/* ... */` comment starting at `self.pos`.
     fn skip_block_comment(&mut self, nested: bool) -> Result<(), AnalysisError> {
         self.pos += 2;
@@ -214,7 +366,11 @@ impl Lexer<'_> {
     }
 }
 
-fn tokenize(sql: &str, dialect: Dialect, lexing: Lexing) -> Result<Vec<Token>, AnalysisError> {
+pub(crate) fn tokenize(
+    sql: &str,
+    dialect: Dialect,
+    lexing: Lexing,
+) -> Result<Vec<Spanned>, AnalysisError> {
     let chars: Vec<char> = sql.chars().collect();
     let mut lx = Lexer {
         chars: &chars,
@@ -225,8 +381,12 @@ fn tokenize(sql: &str, dialect: Dialect, lexing: Lexing) -> Result<Vec<Token>, A
     let mut in_executable_comment = false;
 
     while let Some(c) = lx.peek(0) {
-        match c {
-            c if c.is_whitespace() => lx.pos += 1,
+        let start = lx.pos;
+        let token = match c {
+            c if c.is_whitespace() => {
+                lx.pos += 1;
+                None
+            }
             '-' if lx.peek(1) == Some('-') => {
                 // MySQL requires whitespace (or a control char) after `--`;
                 // `1--1` is arithmetic there
@@ -238,15 +398,20 @@ fn tokenize(sql: &str, dialect: Dialect, lexing: Lexing) -> Result<Vec<Token>, A
                 };
                 if is_comment {
                     lx.skip_line();
+                    None
                 } else {
-                    tokens.push(Token::Other);
                     lx.pos += 1;
+                    Some(Token::Op('-'))
                 }
             }
-            '#' if dialect == Dialect::MySql => lx.skip_line(),
+            '#' if dialect == Dialect::MySql => {
+                lx.skip_line();
+                None
+            }
             '*' if in_executable_comment && lx.peek(1) == Some('/') => {
                 in_executable_comment = false;
                 lx.pos += 2;
+                None
             }
             '/' if lx.peek(1) == Some('*') => {
                 if dialect == Dialect::MySql && (lx.starts_with("/*!") || lx.starts_with("/*M!")) {
@@ -258,24 +423,23 @@ fn tokenize(sql: &str, dialect: Dialect, lexing: Lexing) -> Result<Vec<Token>, A
                     while lx.peek(0).is_some_and(|c| c.is_ascii_digit()) {
                         lx.pos += 1;
                     }
-                    tokens.push(Token::Opaque);
                     in_executable_comment = true;
+                    Some(Token::Opaque)
                 } else {
                     lx.skip_block_comment(dialect == Dialect::Postgres)?;
+                    None
                 }
             }
             '\'' => {
                 lx.skip_quoted('\'', lexing.single_quote_escapes)?;
-                tokens.push(Token::Other);
+                Some(Token::Literal)
             }
             '"' => {
                 let backslash = dialect == Dialect::MySql && lexing.double_quote_escapes;
-                lx.skip_quoted('"', backslash)?;
-                tokens.push(Token::Other);
+                Some(Token::QuotedIdent(Some(lx.quoted_ident('"', backslash)?)))
             }
             '`' if dialect == Dialect::MySql => {
-                lx.skip_quoted('`', false)?;
-                tokens.push(Token::Other);
+                Some(Token::QuotedIdent(Some(lx.quoted_ident('`', false)?)))
             }
             '$' if dialect == Dialect::Postgres => {
                 if let Some(tag) = lx.dollar_tag() {
@@ -290,29 +454,29 @@ fn tokenize(sql: &str, dialect: Dialect, lexing: Lexing) -> Result<Vec<Token>, A
                         }
                         lx.pos += 1;
                     }
+                    Some(Token::Literal)
                 } else {
                     // positional parameter or a lone `$`
                     lx.pos += 1;
                     while lx.peek(0).is_some_and(|c| c.is_ascii_digit()) {
                         lx.pos += 1;
                     }
+                    Some(Token::Other)
                 }
-                tokens.push(Token::Other);
             }
             ';' => {
-                tokens.push(Token::Semicolon);
                 lx.pos += 1;
+                Some(Token::Semicolon)
             }
             '(' => {
-                tokens.push(Token::LParen);
                 lx.pos += 1;
+                Some(Token::LParen)
             }
             ')' => {
-                tokens.push(Token::RParen);
                 lx.pos += 1;
+                Some(Token::RParen)
             }
             c if is_ident_start(c) => {
-                let start = lx.pos;
                 while lx.peek(0).is_some_and(is_ident_char) {
                     lx.pos += 1;
                 }
@@ -321,15 +485,30 @@ fn tokenize(sql: &str, dialect: Dialect, lexing: Lexing) -> Result<Vec<Token>, A
                     .unwrap_or_default()
                     .iter()
                     .collect();
-                // Postgres escape string: E'...' always honors backslashes
                 if dialect == Dialect::Postgres
                     && word.eq_ignore_ascii_case("e")
                     && lx.peek(0) == Some('\'')
                 {
+                    // Escape string: E'...' always honors backslashes
                     lx.skip_quoted('\'', true)?;
-                    tokens.push(Token::Other);
+                    Some(Token::Literal)
+                } else if dialect == Dialect::Postgres
+                    && word.eq_ignore_ascii_case("u")
+                    && lx.peek(0) == Some('&')
+                    && matches!(lx.peek(1), Some('\'' | '"'))
+                {
+                    // Unicode escapes: U&'...' / U&"..."; backslash starts an
+                    // escape sequence, never escapes the quote
+                    lx.pos += 1;
+                    if lx.peek(0) == Some('\'') {
+                        lx.skip_quoted('\'', false)?;
+                        Some(Token::Literal)
+                    } else {
+                        lx.skip_quoted('"', false)?;
+                        Some(Token::QuotedIdent(None))
+                    }
                 } else {
-                    tokens.push(Token::Word(word.to_ascii_uppercase()));
+                    Some(Token::Word(word.to_ascii_uppercase()))
                 }
             }
             c if c.is_ascii_digit() => {
@@ -339,12 +518,19 @@ fn tokenize(sql: &str, dialect: Dialect, lexing: Lexing) -> Result<Vec<Token>, A
                 {
                     lx.pos += 1;
                 }
-                tokens.push(Token::Other);
+                Some(Token::Other)
             }
-            _ => {
-                tokens.push(Token::Other);
+            c => {
                 lx.pos += 1;
+                Some(Token::Op(c))
             }
+        };
+        if let Some(token) = token {
+            tokens.push(Spanned {
+                token,
+                start,
+                end: lx.pos,
+            });
         }
     }
 
@@ -392,10 +578,30 @@ fn statement_is_read_only(tokens: &[Token]) -> bool {
     }
 }
 
+/// A call (`name(`) of a function in [`SIDE_EFFECT_FUNCTIONS`], or of a function
+/// whose name can't be known lexically
+fn is_side_effect_call(token: &Token, next: Option<&Token>) -> bool {
+    match token {
+        Token::Word(name) | Token::QuotedIdent(Some(name)) => {
+            next == Some(&Token::LParen) && is_side_effect_function(name)
+        }
+        // `U&"…"(…)` or `U&"…" UESCAPE '!' (…)`
+        Token::QuotedIdent(None) => {
+            next == Some(&Token::LParen) || next.is_some_and(|t| is_word(t, &["UESCAPE"]))
+        }
+        _ => false,
+    }
+}
+
 fn has_write_marker(tokens: &[Token]) -> bool {
     tokens.iter().enumerate().any(|(i, token)| {
         let next = |n: usize| tokens.get(i + n);
         is_word(token, WRITE_MARKERS)
+            || is_side_effect_call(token, next(1))
+            // MariaDB `NEXT VALUE FOR seq`
+            || (is_word(token, &["NEXT"])
+                && next(1).is_some_and(|t| is_word(t, &["VALUE"]))
+                && next(2).is_some_and(|t| is_word(t, &["FOR"])))
             // FOR SHARE / FOR KEY SHARE
             || (is_word(token, &["FOR"])
                 && (next(1).is_some_and(|t| is_word(t, &["SHARE"]))
@@ -738,5 +944,111 @@ mod tests {
         assert!(!read_only_in_both("'abc'"));
         assert!(!read_only_in_both("(DELETE FROM t)"));
         assert!(!read_only_in_both("((("));
+    }
+
+    #[test]
+    fn side_effect_functions_are_writes() {
+        for sql in [
+            "SELECT pg_terminate_backend(123)",
+            "SELECT pg_cancel_backend(pid) FROM pg_stat_activity",
+            "SELECT nextval('s')",
+            "SELECT setval('s', 10)",
+            "SELECT pg_advisory_lock(1)",
+            "SELECT pg_try_advisory_xact_lock(1)",
+            "SELECT pg_advisory_unlock_all()",
+            "SELECT lo_import('/etc/passwd')",
+            "SELECT lo_unlink(1234)",
+            "SELECT dblink_exec('dbname=x', 'DELETE FROM t')",
+            "SELECT * FROM dblink('dbname=x', 'SELECT 1') AS t(a int)",
+            "SELECT pg_reload_conf()",
+            "SELECT pg_rotate_logfile()",
+            "SELECT set_config('search_path', 'x', false)",
+            "SELECT pg_switch_wal()",
+            "SELECT pg_create_logical_replication_slot('s', 'pgoutput')",
+            "SELECT pg_create_physical_replication_slot('s')",
+            "SELECT pg_drop_replication_slot('s')",
+            "SELECT pg_promote()",
+            "SELECT pg_sleep(10)",
+            "SELECT pg_sleep_for('1 minute')",
+            "SELECT pg_read_file('/etc/passwd')",
+            "SELECT pg_read_binary_file('x')",
+            "SELECT pg_ls_dir('.')",
+            "SELECT query_to_xml('DELETE FROM t RETURNING *', true, false, '')",
+            "SELECT pg_notify('ch', 'x')",
+            "SELECT GET_LOCK('l', 10)",
+            "SELECT release_lock('l')",
+            "SELECT SLEEP(5)",
+            "SELECT BENCHMARK(1000000, MD5('x'))",
+            "SELECT LOAD_FILE('/etc/passwd')",
+            "SELECT NEXT VALUE FOR s",
+            // spellings
+            "SELECT PG_TERMINATE_BACKEND(1)",
+            "SELECT pg_catalog.pg_terminate_backend(1)",
+            "SELECT \"pg_catalog\".\"pg_terminate_backend\"(1)",
+            "SELECT \"nextval\"('s')",
+            "SELECT nextval ('s')",
+            "SELECT nextval /* hi */ ('s')",
+            // anywhere in the statement
+            "SELECT * FROM t WHERE id = nextval('s')",
+            "WITH x AS (SELECT pg_sleep(1)) SELECT * FROM x",
+            "VALUES (nextval('s'))",
+            "(SELECT 1) UNION (SELECT pg_terminate_backend(2))",
+            "EXPLAIN ANALYZE SELECT pg_sleep(1)",
+        ] {
+            assert!(!read_only_in_both(sql), "{sql}");
+        }
+        // MySQL backticks
+        assert!(!my("SELECT `sleep`(1)").read_only);
+        // Postgres U& identifiers can't be decoded lexically: any call is a write
+        assert!(!pg(r#"SELECT U&"\006Eextval"('s')"#).read_only);
+        assert!(!pg(r#"SELECT U&"!006Eextval" UESCAPE '!' ('s')"#).read_only);
+        assert!(pg(r#"SELECT U&"col" FROM t"#).read_only);
+    }
+
+    #[test]
+    fn side_effect_names_outside_calls_are_fine() {
+        for sql in [
+            "SELECT 'pg_terminate_backend(1)'",
+            "SELECT nextval FROM t",
+            "SELECT \"nextval\" FROM t",
+            "SELECT currval('s')",
+            "SELECT lastval()",
+            "SELECT lower(name) FROM t",
+            "SELECT * FROM pg_stat_activity",
+            "SELECT * FROM t -- pg_sleep(1)",
+            "SELECT pg_size_pretty(pg_database_size('x'))",
+            // plain EXPLAIN doesn't run the call
+            "EXPLAIN SELECT pg_terminate_backend(1)",
+            "SHOW lock_timeout",
+        ] {
+            assert!(read_only_in_both(sql), "{sql}");
+        }
+        assert!(pg("SELECT $$pg_sleep(1)$$").read_only);
+    }
+
+    #[test]
+    fn side_effect_list_matching() {
+        assert!(is_side_effect_function("nextval"));
+        assert!(is_side_effect_function("NextVal"));
+        assert!(is_side_effect_function("pg_advisory_xact_lock_shared"));
+        assert!(is_side_effect_function("lo_from_bytea"));
+        assert!(is_side_effect_function("dblink"));
+        assert!(!is_side_effect_function("lower"));
+        assert!(!is_side_effect_function("currval"));
+        assert!(!is_side_effect_function("pg_backend_pid"));
+        assert!(!is_side_effect_function("next"));
+    }
+
+    #[test]
+    fn copy_and_select_into_variants_are_writes() {
+        for sql in [
+            "COPY t TO PROGRAM 'rm -rf /'",
+            "COPY (SELECT 1) TO '/tmp/x'",
+            "SELECT * INTO TEMP t2 FROM t",
+            "SELECT * FROM t INTO DUMPFILE '/tmp/x'",
+            "SELECT 1 INTO OUTFILE '/tmp/x'",
+        ] {
+            assert!(!read_only_in_both(sql), "{sql}");
+        }
     }
 }

@@ -109,9 +109,14 @@ pub struct DbQueryResult {
     pub columns: Vec<DbResultColumn>,
     /// Values rendered as text; binary values as hex (`\x…`)
     pub rows: Vec<Vec<DbCell>>,
+    /// Rows were left out (`max_rows` reached, or the result grew past ~8 MiB)
     pub truncated: bool,
+    /// Some values were cut at 64 KiB of text (and end with `…`)
+    pub cells_truncated: bool,
     pub rows_affected: Option<u64>,
     pub elapsed_ms: u64,
+    /// The error, or a notice next to rows / `ok` (e.g. that the connection
+    /// was reset and session state lost)
     pub message: Option<String>,
 }
 
@@ -122,6 +127,7 @@ impl DbQueryResult {
             columns: vec![],
             rows: vec![],
             truncated: false,
+            cells_truncated: false,
             rows_affected: None,
             elapsed_ms,
             message: Some(message.into()),
