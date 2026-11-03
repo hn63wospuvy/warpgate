@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 anyhow.workspace = true
 bytes.workspace = true
+flate2 = { version = "1", features = ["rust_backend"], default-features = false }
 futures.workspace = true
 poem.workspace = true
 poem-openapi.workspace = true
@@ -31,3 +32,4 @@ warpgate-web-clients-common = { path = "../warpgate-web-clients-common" }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["process"] }
+zip = { version = "2.4", default-features = false, features = ["deflate"] }

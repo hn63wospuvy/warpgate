@@ -240,6 +240,10 @@ impl ProtocolServer for HTTPProtocolServer {
                     endpoint_auth(poem::get(api::web_ssh_sftp::sftp_download_handler)),
                 )
                 .at(
+                    "/api/web-ssh/sessions/:session_id/sftp/download-zip",
+                    endpoint_auth(poem::post(api::web_ssh_sftp::sftp_download_zip_handler)),
+                )
+                .at(
                     "/api/web-ssh/sessions/:session_id/sftp/upload",
                     endpoint_auth(poem::post(api::web_ssh_sftp::sftp_upload_handler)),
                 )
