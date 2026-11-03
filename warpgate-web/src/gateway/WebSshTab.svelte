@@ -37,6 +37,7 @@
     import { onDestroy } from 'svelte'
     import * as Zmodem from 'zmodem.js'
     import { parseOsc7 } from './web-ssh/format'
+    import { attachTouchScroll } from './web-ssh/touchScroll'
 
     enum ZmodemFeedResult {
         Consumed = 'consumed',
@@ -378,6 +379,7 @@
             }
             terminal.open(el)
             applyInputMode()
+            detachTouchScroll = attachTouchScroll(el, terminal, sendInput)
             requestAnimationFrame(() => {
                 fitAddon.fit()
                 onResize(terminal.cols, terminal.rows)
@@ -390,9 +392,11 @@
     }
 
     let disposed = false
+    let detachTouchScroll: (() => void) | undefined
 
     onDestroy(() => {
         disposed = true
+        detachTouchScroll?.()
         zmodem.destroy()
         terminal.dispose()
     })
