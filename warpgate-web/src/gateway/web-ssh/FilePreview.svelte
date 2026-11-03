@@ -50,13 +50,12 @@
     let view: State = $state({ state: 'loading' })
     let opening = $state(false)
     let abort: AbortController | null = null
-    let objectUrl: string | null = null
-
-    function revokeObjectUrl() {
-        if (objectUrl) {
-            URL.revokeObjectURL(objectUrl)
-            objectUrl = null
+    function svgDataUrl(bytes: Uint8Array): string {
+        let binary = ''
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
         }
+        return `data:image/svg+xml;base64,${btoa(binary)}`
     }
 
     function errorText(e: unknown): string {
@@ -98,13 +97,11 @@
                 return
             }
             if (k === 'image') {
-                // The server sends SVG as sandboxed text/plain; rendering it through
-                // <img> from a typed blob is safe (no script runs in image context)
-                revokeObjectUrl()
-                objectUrl = URL.createObjectURL(
-                    new Blob([bytes as BlobPart], { type: 'image/svg+xml' }),
-                )
-                view = { state: 'image', url: objectUrl }
+                // The server sends SVG as sandboxed text/plain. Render it from a data:
+                // URL, never a blob: one — a blob URL is same-origin, so opening the
+                // image in a new tab would run the file's scripts on Warpgate's origin.
+                // data: URLs have an opaque origin and can't be top-level navigated to.
+                view = { state: 'image', url: svgDataUrl(bytes) }
                 return
             }
             if (k === 'text') {
@@ -153,7 +150,6 @@
 
     onDestroy(() => {
         abort?.abort()
-        revokeObjectUrl()
     })
 
     async function openInViewer(bytes: Uint8Array): Promise<void> {
