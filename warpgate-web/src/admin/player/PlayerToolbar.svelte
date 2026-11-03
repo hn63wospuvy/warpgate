@@ -1,34 +1,49 @@
 <script lang="ts">
-    import {
-        faCircle,
-        faExpand,
-        faFastForward,
-        faPause,
-        faPlay,
-    } from '@fortawesome/free-solid-svg-icons'
-    import { Tooltip } from '@sveltestrap/sveltestrap'
-    import formatDuration from 'format-duration'
-    import Fa from 'svelte-fa'
+    import { FastForward, Maximize, Pause, Play } from '@lucide/svelte'
+    import { formatClock } from 'admin/status/sessionHelpers'
+    import { PLAYBACK_SPEEDS } from './playbackController'
 
     // Shared controls for the recording players (terminal + desktop): play/pause,
     // elapsed time, optional LIVE button, a scrubber with an optional input-density
-    // heatmap, and fullscreen. The parent owns the actual seek/playback logic and passes
-    // it in, so protocol-specific behaviour (e.g. keyframe-aware desktop seeks) stays out
-    // of here.
-    export let playing: boolean
-    export let timestamp: number
-    export let seekInputValue: number
-    export let hidden = false
-    // Show the LIVE button; `liveActive` highlights it when tailing the live edge.
-    export let isLive = false
-    export let liveActive = false
-    // Optional per-bucket (0..1) input-density band drawn behind the scrubber.
-    export let heatmap: number[] | null = null
-    export let onTogglePlaying: () => void
-    export let onToggleFullscreen: () => void
-    export let onGoLive: () => void
-    // Called with the new scrubber position as a percentage (0..100).
-    export let onSeek: (percent: number) => void
+    // heatmap, playback speed and fullscreen. The parent owns the actual seek/playback
+    // logic and passes it in, so protocol-specific behaviour (e.g. keyframe-aware
+    // desktop seeks) stays out of here.
+    interface Props {
+        playing: boolean
+        timestamp: number
+        duration?: number
+        seekInputValue: number
+        hidden?: boolean
+        // Show the LIVE button; `liveActive` highlights it when tailing the live edge.
+        isLive?: boolean
+        liveActive?: boolean
+        // Optional per-bucket (0..1) input-density band drawn behind the scrubber.
+        heatmap?: number[] | null
+        speed?: number
+        onSpeed?: (speed: number) => void
+        onTogglePlaying: () => void
+        onToggleFullscreen: () => void
+        onGoLive: () => void
+        // Called with the new scrubber position as a percentage (0..100).
+        onSeek: (percent: number) => void
+    }
+
+    let {
+        playing,
+        timestamp,
+        duration,
+        seekInputValue = $bindable(),
+        hidden = false,
+        isLive = false,
+        liveActive = false,
+        heatmap = null,
+        speed = 1,
+        onSpeed,
+        onTogglePlaying,
+        onToggleFullscreen,
+        onGoLive,
+        onSeek,
+    }: Props = $props()
 
     function isTextEntry(el: HTMLElement | null): boolean {
         if (!el) {
@@ -50,33 +65,43 @@
     }
 </script>
 
-<svelte:window on:keydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} />
 
 <div class="toolbar" class:invisible={hidden}>
-    <button type="button" class="btn btn-link" on:click={onTogglePlaying}>
-        <Fa icon={playing ? faPause : faPlay} fw />
+    <button
+        type="button"
+        class="play"
+        aria-label={playing ? 'Pause' : 'Play'}
+        onclick={onTogglePlaying}
+    >
+        {#if playing}
+            <Pause size={16} fill="currentColor" />
+        {:else}
+            <Play size={16} fill="currentColor" />
+        {/if}
     </button>
-    <pre
-        class="timestamp"
-    >{ formatDuration(timestamp * 1000, { leading: true }) }</pre>
+    <span class="time">
+        {formatClock(timestamp)}
+        {#if duration !== undefined}
+            <span class="total">&nbsp;/ {formatClock(duration)}</span>
+        {/if}
+    </span>
     {#if isLive}
         {#if liveActive}
-            <div class="live-indicator gap-2 m-2">
-                <Fa icon={faCircle} size="xs" />
-                <span>Live</span>
-            </div>
+            <span class="live-indicator">
+                <span class="dot wg-pulse"></span>
+                Live
+            </span>
         {:else}
             <button
                 type="button"
-                id="go-live-button"
-                class="btn btn-link text-danger d-flex align-items-center gap-2"
-                on:click={onGoLive}
+                class="go-live"
+                title="Go live"
+                onclick={onGoLive}
             >
-                <Fa icon={faFastForward} size="xs" />
-            </button>
-            <Tooltip target="go-live-button" placement="top" container="body">
+                <FastForward size={14} />
                 Go live
-            </Tooltip>
+            </button>
         {/if}
     {/if}
     <div class="seek">
@@ -88,75 +113,137 @@
             </div>
         {/if}
         <input
-            class="w-100"
             type="range"
             min="0"
             max="100"
             step="0.001"
-            style="background-size: {seekInputValue}% 100%;"
+            aria-label="Seek"
+            style="--progress: {seekInputValue}%"
             bind:value={seekInputValue}
-            on:input={() => onSeek(seekInputValue)}
+            oninput={() => onSeek(seekInputValue)}
         >
     </div>
-    <button type="button" class="btn btn-link" on:click={onToggleFullscreen}>
-        <Fa icon={faExpand} fw />
+    {#if onSpeed}
+        <fieldset class="speeds" aria-label="Playback speed">
+            {#each PLAYBACK_SPEEDS as s (s)}
+                <button
+                    type="button"
+                    class="speed"
+                    class:active={speed === s}
+                    aria-pressed={speed === s}
+                    onclick={() => onSpeed(s)}
+                >
+                    {s}×
+                </button>
+            {/each}
+        </fieldset>
+    {/if}
+    <button
+        type="button"
+        class="icon"
+        aria-label="Fullscreen"
+        title="Fullscreen"
+        onclick={onToggleFullscreen}
+    >
+        <Maximize size={16} />
     </button>
 </div>
 
 <style lang="scss">
     .toolbar {
         display: flex;
-        height: 45px;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 12px;
+        padding: 12px 14px;
+        background: var(--wg-term-bar);
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+        color: #e6e8e3;
     }
 
-    .btn {
-        color: #eee;
-
-        :global(svg) {
-            transition: all .25s ease-out;
-        }
-
-        &:hover :global(svg) {
-            transform: scale(1.2);
-        }
+    button {
+        appearance: none;
+        cursor: pointer;
+        font-family: var(--wg-sans);
     }
 
-    .timestamp {
+    .play {
+        width: 38px;
+        height: 38px;
         flex: none;
-        overflow: visible;
-        color: #eeeeee;
-        margin: 0;
-        font-size: 0.75rem;
-        align-self: center;
+        border-radius: 99px;
+        border: 0;
+        background: var(--wg-term-accent);
+        color: #06201b;
+        display: grid;
+        place-items: center;
+        transition: transform 0.15s ease-out;
+
+        &:hover {
+            transform: scale(1.06);
+        }
+    }
+
+    .time {
+        font: 500 12px var(--wg-mono);
+        min-width: 86px;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+
+        .total {
+            color: #9aa09a;
+        }
     }
 
     .live-indicator {
-        display: flex;
+        display: inline-flex;
         align-items: center;
-        color: red;
+        gap: 6px;
+        color: var(--wg-term-accent);
+        font: 600 11px var(--wg-mono);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
 
-        span {
-            text-transform: uppercase;
-            font-weight: bold;
-            font-size: 0.75rem;
-            letter-spacing: 1px;
+        .dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 99px;
+            background: currentColor;
+            animation: wgpulse 1.6s infinite;
+        }
+    }
+
+    .go-live {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 28px;
+        padding: 0 10px;
+        border-radius: 6px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: transparent;
+        color: #e6e8e3;
+        font: 500 12px var(--wg-sans);
+
+        &:hover {
+            border-color: var(--wg-term-accent);
+            color: var(--wg-term-accent);
         }
     }
 
     .seek {
         position: relative;
-        flex: 1 1 auto;
+        flex: 1 1 160px;
+        min-width: 120px;
         display: grid;
-        margin: 0 10px;
     }
 
     .heatmap {
         grid-area: 1 / 1;
         align-self: center;
-
         display: flex;
-        height: 8px;
-        border-radius: 4px;
+        height: 6px;
+        border-radius: 3px;
         overflow: hidden;
         pointer-events: none;
         z-index: 0;
@@ -164,34 +251,59 @@
 
     .heatmap span {
         flex: 1 1 0;
-        background: #008fff;
+        background: var(--wg-term-accent);
     }
 
     input[type="range"] {
         grid-area: 1 / 1;
         align-self: center;
-
         appearance: none;
         -webkit-appearance: none;
         position: relative;
         z-index: 1;
-        height: 8px;
-        border-radius: 5px;
-        background: #ffffff2e;
+        width: 100%;
+        height: 6px;
+        border-radius: 3px;
+        background: linear-gradient(
+                var(--wg-term-accent),
+                var(--wg-term-accent)
+            )
+            0 0 / var(--progress, 0%) 100% no-repeat,
+            rgba(255, 255, 255, 0.14);
+        accent-color: var(--wg-term-accent);
         cursor: pointer;
+        margin: 0;
+    }
 
-        &:hover::-webkit-slider-thumb {
-            transform: scale(1.5);
-        }
+    .heatmap + input[type="range"] {
+        background: linear-gradient(
+                rgba(255, 255, 255, 0.35),
+                rgba(255, 255, 255, 0.35)
+            )
+            0 0 / var(--progress, 0%) 100% no-repeat,
+            rgba(255, 255, 255, 0.1);
     }
 
     input[type="range"]::-webkit-slider-thumb {
         -webkit-appearance: none;
-        height: 15px;
-        width: 5px;
-        border-radius: 3px;
-        background: #eee;
-        transition: all .25s ease-out;
+        width: 14px;
+        height: 14px;
+        border-radius: 99px;
+        background: #e6e8e3;
+        border: 0;
+        transition: transform 0.15s ease-out;
+    }
+
+    input[type="range"]:hover::-webkit-slider-thumb {
+        transform: scale(1.2);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+        width: 14px;
+        height: 14px;
+        border-radius: 99px;
+        background: #e6e8e3;
+        border: 0;
     }
 
     input[type="range"]::-webkit-slider-runnable-track {
@@ -199,5 +311,48 @@
         box-shadow: none;
         border: none;
         background: transparent;
+    }
+
+    .speeds {
+        border: 0;
+        margin: 0;
+        min-width: 0;
+        display: flex;
+        gap: 4px;
+    }
+
+    .speed {
+        height: 28px;
+        padding: 0 8px;
+        border-radius: 6px;
+        border: 0;
+        background: transparent;
+        color: #9aa09a;
+        font: 600 12px var(--wg-mono);
+
+        &:hover {
+            color: #e6e8e3;
+        }
+
+        &.active {
+            background: rgba(127, 209, 185, 0.2);
+            color: var(--wg-term-accent);
+        }
+    }
+
+    .icon {
+        width: 32px;
+        height: 32px;
+        display: grid;
+        place-items: center;
+        border-radius: 8px;
+        border: 0;
+        background: transparent;
+        color: #9aa09a;
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.08);
+            color: #e6e8e3;
+        }
     }
 </style>

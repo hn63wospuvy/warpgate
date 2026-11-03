@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { LockOpen, ShieldCheck } from '@lucide/svelte'
     import { Alert, Button } from '@sveltestrap/sveltestrap'
     import {
         api,
@@ -11,6 +12,7 @@
     import { stringifyError } from 'common/errors'
     import RelativeDate from 'common/RelativeDate.svelte'
     import StatCard from 'common/StatCard.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import { onMount } from 'svelte'
 
     let loading = $state(true)
@@ -81,9 +83,10 @@
 </script>
 
 <div class="container-max-md">
-    <div class="page-summary-bar">
-        <h1>login protection</h1>
-    </div>
+    <PageHeader
+        title="Login protection"
+        subtitle="Addresses and accounts blocked after repeated failed sign-ins."
+    />
 
     {#if error}
         <Alert
@@ -104,57 +107,49 @@
         {#if status}
             <div class="stats-row">
                 <StatCard
-                    class="flex-grow-1"
                     color={status.blockedIpCount > 0 ? 'danger' : undefined}
                     value={status.blockedIpCount}
-                    label="blocked IPs"
+                    label="Blocked IPs"
                 />
                 <StatCard
-                    class="flex-grow-1"
                     color={status.lockedUserCount > 0 ? 'warning' : undefined}
                     value={status.lockedUserCount}
-                    label="locked users"
+                    label="Locked users"
                 />
                 <StatCard
-                    class="flex-grow-1"
                     value={status.failedAttemptsLastHour}
-                    label="failed attempts (1h)"
+                    label="Failed attempts (1h)"
                 />
                 <StatCard
-                    class="flex-grow-1"
                     value={status.failedAttemptsLast24h}
-                    label="failed attempts (24h)"
+                    label="Failed attempts (24h)"
                 />
             </div>
         {/if}
 
         {#if blockedIps && blockedIps.length > 0}
             <div class="section-header">
-                <h5 class="m-0">Blocked IPs</h5>
+                <h2>Blocked IPs</h2>
                 <span class="badge text-bg-danger">{blockedIps.length}</span>
             </div>
-            <div class="list-group list-group-flush mb-3">
+            <div class="list wg-surface">
                 {#each blockedIps as ip (ip.ipAddress)}
-                    <div class="list-group-item">
-                        <div class="d-flex align-items-center w-100">
-                            <div>
-                                <strong>{ip.ipAddress}</strong>
-                                <small class="d-block text-muted">
-                                    Block #{ip.blockCount}
-                                    &middot; expires
-                                    <RelativeDate
-                                        date={new Date(ip.expiresAt)}
-                                    />
-                                </small>
+                    <div class="row-item">
+                        <div class="main">
+                            <span class="mono">{ip.ipAddress}</span>
+                            <div class="meta">
+                                Block #{ip.blockCount}
+                                &middot; expires
+                                <RelativeDate date={new Date(ip.expiresAt)} />
                             </div>
-                            <AsyncButton
-                                class="ms-auto"
-                                color="link"
-                                click={() => unblockIp(ip.ipAddress)}
-                            >
-                                Unblock
-                            </AsyncButton>
                         </div>
+                        <AsyncButton
+                            size="sm"
+                            click={() => unblockIp(ip.ipAddress)}
+                        >
+                            <LockOpen size={14} />
+                            Unblock
+                        </AsyncButton>
                     </div>
                 {/each}
             </div>
@@ -162,36 +157,41 @@
 
         {#if lockedUsers && lockedUsers.length > 0}
             <div class="section-header">
-                <h5 class="m-0">Locked users</h5>
+                <h2>Locked users</h2>
                 <span class="badge text-bg-warning">{lockedUsers.length}</span>
             </div>
-            <div class="list-group list-group-flush mb-3">
+            <div class="list wg-surface">
                 {#each lockedUsers as user (user.username)}
-                    <div class="list-group-item">
-                        <div class="d-flex align-items-center w-100">
-                            <div>
-                                <strong>{user.username}</strong>
-                                <small class="d-block text-muted">
-                                    {#if user.expiresAt}
-                                        expires
-                                        <RelativeDate
-                                            date={new Date(user.expiresAt)}
-                                        />
-                                    {:else}
-                                        manual unlock required
-                                    {/if}
-                                </small>
+                    <div class="row-item">
+                        <div class="main">
+                            <strong>{user.username}</strong>
+                            <div class="meta">
+                                {#if user.expiresAt}
+                                    expires
+                                    <RelativeDate
+                                        date={new Date(user.expiresAt)}
+                                    />
+                                {:else}
+                                    manual unlock required
+                                {/if}
                             </div>
-                            <AsyncButton
-                                class="ms-auto"
-                                color="link"
-                                click={() => unlockUser(user.username)}
-                            >
-                                Unlock
-                            </AsyncButton>
                         </div>
+                        <AsyncButton
+                            size="sm"
+                            click={() => unlockUser(user.username)}
+                        >
+                            <LockOpen size={14} />
+                            Unlock
+                        </AsyncButton>
                     </div>
                 {/each}
+            </div>
+        {/if}
+
+        {#if status && !blockedIps?.length && !lockedUsers?.length}
+            <div class="all-clear wg-surface">
+                <ShieldCheck size={18} />
+                No addresses or accounts are blocked right now.
             </div>
         {/if}
     {/if}
@@ -199,16 +199,66 @@
 
 <style lang="scss">
     .stats-row {
-        display: flex;
-        gap: 1rem;
-        margin-bottom: 1.5rem;
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 12px;
+        margin-bottom: 1.75rem;
     }
 
     .section-header {
         display: flex;
         align-items: center;
-        gap: .5rem;
-        margin-bottom: .5rem;
+        gap: 8px;
+        margin: 0 0 10px;
+
+        h2 {
+            margin: 0;
+            font: 600 16px var(--wg-sans);
+        }
+    }
+
+    .list {
+        overflow: hidden;
+        margin-bottom: 1.75rem;
+    }
+
+    .row-item {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 16px;
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--wg-line);
+
+        &:last-child {
+            border-bottom: 0;
+        }
+    }
+
+    .main {
+        flex: 1 1 220px;
+        min-width: 0;
+    }
+
+    .mono {
+        font: 600 14px var(--wg-mono);
+    }
+
+    .meta {
+        font-size: 13px;
+        color: var(--wg-muted);
+        margin-top: 3px;
+    }
+
+    .all-clear {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 16px 18px;
+        color: var(--wg-muted);
+
+        :global(svg) {
+            color: var(--wg-ok);
+        }
     }
 </style>

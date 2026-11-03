@@ -113,7 +113,8 @@
         },
     )
 
-    const { mode, timestamp, duration, seekPercent, sessionIsLive } = player
+    const { mode, timestamp, duration, seekPercent, sessionIsLive, speed } =
+        player
     $: seekInputValue = $seekPercent
 
     onDestroy(() => player.destroy())
@@ -244,12 +245,12 @@
 
 <div class="root" bind:this={rootElement}>
     {#if loading}
-        <Spinner color="primary" />
+        <Spinner color="light" />
     {/if}
 
     <div class="stage-container" class:invisible={loading}>
         <div class="stage">
-            <!-- svelte-ignore a11y-no-interactive-element-to-noninteractive-role -->
+            <!-- svelte-ignore a11y_no_interactive_element_to_noninteractive_role -->
             <canvas
                 bind:this={canvas}
                 on:click={() => player.togglePlaying()}
@@ -283,6 +284,9 @@
     <PlayerToolbar
         playing={$mode !== 'paused'}
         timestamp={$timestamp}
+        duration={$duration}
+        speed={$speed}
+        onSpeed={s => player.setSpeed(s)}
         {heatmap}
         bind:seekInputValue
         hidden={loading}
@@ -299,14 +303,14 @@
     $min-height: 300px;
 
     .root {
-        border-radius: 5px;
+        border-radius: var(--wg-radius-lg);
         overflow: hidden;
         position: relative;
         contain: content;
         display: flex;
         flex-direction: column;
-        background: #262626;
-        border: 1px solid #ffffff1a;
+        background: var(--wg-term-bg);
+        border: 1px solid rgba(255, 255, 255, 0.06);
         flex: 1 0 0;
 
         min-height: $min-height;
@@ -357,7 +361,7 @@
         width: 44px;
         height: 44px;
         margin: 0;
-        border: 2px solid rgba(255, 255, 255, 0.9);
+        border: 2px solid var(--wg-term-accent);
         border-radius: 50%;
         box-shadow: 0 0 6px rgba(0, 0, 0, 0.6);
     }
@@ -375,20 +379,21 @@
     }
 
     .key-chip {
-        padding: 0.15rem 0.5rem;
-        border-radius: 4px;
-        background: rgba(0, 0, 0, 0.7);
-        color: #fff;
-        font-size: 0.85rem;
-        font-family: var(--bs-font-monospace, monospace);
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: rgba(12, 14, 15, 0.8);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        color: var(--wg-term-fg);
+        font: 500 12px var(--wg-mono);
         white-space: nowrap;
     }
 
-    :global(.spinner-border) {
+    .root > :global(.spinner-border) {
         position: absolute;
         left: 50%;
         top: 50%;
         margin: -12px 0 0 -12px;
         z-index: 1;
+        color: var(--wg-term-accent);
     }
 </style>

@@ -1,16 +1,12 @@
 <script lang="ts">
-    import {
-        faDownload,
-        faRotateRight,
-    } from '@fortawesome/free-solid-svg-icons'
+    import { Download, RotateCw, Search } from '@lucide/svelte'
     import { Alert, Tooltip } from '@sveltestrap/sveltestrap'
     import { createVirtualizer } from '@tanstack/svelte-virtual'
     import { api, type GetLogsRequest, type LogEntry } from 'admin/lib/api'
     import AsyncButton from 'common/AsyncButton.svelte'
     import { stringifyError } from 'common/errors'
     import { downloadBlob } from 'common/helpers'
-    import { onDestroy, onMount, untrack } from 'svelte'
-    import Fa from 'svelte-fa'
+    import { onDestroy, onMount, type Snippet, untrack } from 'svelte'
     import IntersectionObserver from 'svelte-intersection-observer'
     import { link } from 'svelte-spa-router'
     import { firstBy } from 'thenby'
@@ -27,9 +23,11 @@
             relatedAccessRoles?: string
             relatedAdminRoles?: string
         }
+        /** Extra controls rendered next to the search field (e.g. filter chips) */
+        toolbar?: Snippet
     }
 
-    let { filters }: Props = $props()
+    let { filters, toolbar }: Props = $props()
 
     /** Cap in-memory log rows (see github.com/warp-tech/warpgate/issues/1836). */
     const MAX_LOGS = 500
@@ -50,7 +48,7 @@
     let virtualizerStore = createVirtualizer<HTMLDivElement, HTMLDivElement>({
         count: 0,
         getScrollElement: () => scrollEl ?? null,
-        estimateSize: () => 48,
+        estimateSize: () => 40,
         overscan: 12,
     })
 
@@ -483,6 +481,35 @@
         }
     }
 
+    /** Short name of the subsystem that logged the entry */
+    function sourceLabel(entry: LogEntry): string {
+        const target = entry.target
+        if (target === 'audit') {
+            return 'audit'
+        }
+        const protocol = /warpgate_protocol_([a-z0-9]+)/.exec(target)
+        if (protocol?.[1]) {
+            return protocol[1]
+        }
+        const crate = /^warpgate_([a-z0-9]+)/.exec(target)
+        if (crate?.[1]) {
+            return crate[1]
+        }
+        return target.split('::').at(-1) ?? target
+    }
+
+    const FAILURE_TYPES: ReadonlySet<string> = new Set([
+        'UserAuthenticationFailed1',
+        'KubernetesStreamRejected1',
+    ])
+
+    function sourceTone(entry: LogEntry): 'danger' | 'audit' | 'plain' {
+        if (FAILURE_TYPES.has(richLogType(entry))) {
+            return 'danger'
+        }
+        return entry.target === 'audit' ? 'audit' : 'plain'
+    }
+
     function genericValues(entry: LogEntry): [string, unknown][] {
         const pairs = Object.entries(entry.values ?? {})
 
@@ -504,39 +531,45 @@
     <Alert color="danger">{error}</Alert>
 {/if}
 
-<div class="d-flex align-items-stretch gap-2 mb-2">
-    <input
-        placeholder="Search..."
-        type="text"
-        class="form-control form-control-sm flex-grow-1"
-        style="min-width: 12rem"
-        bind:value={searchQuery}
-        onkeyup={() => search()}
-    >
-    <AsyncButton
-        id="clearAndReloadButton"
-        color="link"
-        click={clearAndReload}
-        size="sm"
-        disabled={loading}
-    >
-        <Fa icon={faRotateRight} fw />
-    </AsyncButton>
-    <Tooltip target="clearAndReloadButton" delay={500}>
-        Clear view and reload latest log
-    </Tooltip>
-    <AsyncButton
-        id="downloadLogsButton"
-        color="link"
-        click={downloadLogs}
-        size="sm"
-        disabled={loading && !visibleItems}
-    >
-        <Fa icon={faDownload} fw />
-    </AsyncButton>
-    <Tooltip target="downloadLogsButton" delay={500}>
-        Download all matching logs
-    </Tooltip>
+<div class="log-toolbar">
+    <div class="log-search">
+        <Search size={16} aria-hidden="true" />
+        <input
+            placeholder="Filter by user, target or text"
+            type="text"
+            class="form-control"
+            aria-label="Filter log"
+            bind:value={searchQuery}
+            onkeyup={() => search()}
+        >
+    </div>
+    {@render toolbar?.()}
+    <div class="log-actions">
+        <AsyncButton
+            id="clearAndReloadButton"
+            color="secondary"
+            class="btn-icon"
+            click={clearAndReload}
+            disabled={loading}
+        >
+            <RotateCw size={16} />
+        </AsyncButton>
+        <Tooltip target="clearAndReloadButton" delay={500}>
+            Clear view and reload latest log
+        </Tooltip>
+        <AsyncButton
+            id="downloadLogsButton"
+            color="secondary"
+            class="btn-icon"
+            click={downloadLogs}
+            disabled={loading && !visibleItems}
+        >
+            <Download size={16} />
+        </AsyncButton>
+        <Tooltip target="downloadLogsButton" delay={500}>
+            Download all matching logs
+        </Tooltip>
+    </div>
 </div>
 
 {#if visibleItems}
@@ -548,6 +581,7 @@
             >
                 <div class="log-header">
                     <div class="timestamp">Time</div>
+                    <div class="source">Source</div>
                     {#if !filters?.sessionId}
                         <div class="username">User</div>
                         <div class="session">Session</div>
@@ -569,6 +603,14 @@
                         >
                             <div class="timestamp">
                                 {stringifyDate(item.timestamp)}
+                            </div>
+                            <div class="source">
+                                <span
+                                    class="source-tag {sourceTone(item)}"
+                                    title={item.target}
+                                >
+                                    {sourceLabel(item)}
+                                </span>
                             </div>
                             {#if !filters?.sessionId}
                                 <div class="username">
@@ -670,7 +712,7 @@
                                             name={richEntry.username}
                                         />
                                         {#if richEntry.credentials}
-                                            <span class="badge bg-secondary"
+                                            <span class="tag"
                                                 >{richEntry.credentials}</span
                                             >
                                         {/if}
@@ -698,13 +740,12 @@
                                             >
                                         {/if}
                                         {#if richEntry.credentials}
-                                            <span class="badge bg-secondary"
+                                            <span class="tag"
                                                 >{richEntry.credentials}</span
                                             >
                                         {/if}
                                         {#if richEntry.reason}
-                                            <span
-                                                class="badge auth-failed-reason"
+                                            <span class="tag danger"
                                                 >{richEntry.reason}</span
                                             >
                                         {/if}
@@ -760,7 +801,7 @@
                                             name={richEntry.username}
                                         />
                                         {#if richEntry.via === 'self-service'}
-                                            <span class="badge bg-secondary">
+                                            <span class="tag">
                                                 self-service
                                             </span>
                                         {/if}
@@ -782,7 +823,7 @@
                                             name={richEntry.username}
                                         />
                                         {#if richEntry.via === 'self-service'}
-                                            <span class="badge bg-secondary">
+                                            <span class="tag">
                                                 self-service
                                             </span>
                                         {/if}
@@ -906,7 +947,7 @@
                                             id={richEntry.user_id}
                                             name={richEntry.username}
                                         />
-                                        <span class="badge bg-danger">
+                                        <span class="tag danger">
                                             {richEntry.status}
                                         </span>
                                     </div>
@@ -964,17 +1005,17 @@
                                             name={richEntry.target_name}
                                         />
                                         {#if richEntry.privileged === 'true'}
-                                            <span class="badge bg-danger">
+                                            <span class="tag danger">
                                                 privileged
                                             </span>
                                         {/if}
                                         {#if richEntry.host_pid === 'true'}
-                                            <span class="badge bg-warning">
+                                            <span class="tag warn">
                                                 hostPID
                                             </span>
                                         {/if}
                                         {#if richEntry.host_network === 'true'}
-                                            <span class="badge bg-warning">
+                                            <span class="tag warn">
                                                 hostNetwork
                                             </span>
                                         {/if}
@@ -1034,23 +1075,62 @@
                     </div>
                 {/if}
             {:else}
-                <div class="end-of-log text-muted small py-2">
-                    End of the log
-                </div>
+                <div class="end-of-log">End of the log</div>
             {/if}
         </div>
     </div>
 {/if}
 
 <style lang="scss">
-    @import "../../theme/vars.light";
+    .log-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12px;
+    }
+
+    .log-search {
+        flex: 1 1 260px;
+        min-width: 0;
+        position: relative;
+        display: flex;
+        align-items: center;
+
+        :global(svg) {
+            position: absolute;
+            left: 12px;
+            color: var(--wg-muted);
+            pointer-events: none;
+        }
+
+        input {
+            height: 42px;
+            padding-left: 38px;
+            font-size: 15px;
+        }
+    }
+
+    .log-actions {
+        display: flex;
+        gap: 6px;
+
+        :global(.btn-icon) {
+            width: 42px;
+            min-height: 42px;
+            border-radius: var(--wg-radius);
+        }
+    }
 
     .table-wrapper {
         flex: 1 0 0;
         min-height: 500px;
         max-width: 100%;
-        overflow-x: auto;
         position: relative;
+        background: var(--wg-surface);
+        border: 1px solid var(--wg-line);
+        border-radius: var(--wg-radius-lg);
+        overflow: hidden;
     }
 
     .log-scroll {
@@ -1066,12 +1146,12 @@
 
     .virtual-inner {
         display: grid;
-        grid-template-columns: min-content min-content min-content minmax(0, 1fr);
-        column-gap: 1rem;
+        grid-template-columns: min-content min-content min-content min-content minmax(0, 1fr);
+        column-gap: 14px;
         min-width: 100%;
 
         &.session-context {
-            grid-template-columns: min-content minmax(0, 1fr);
+            grid-template-columns: min-content min-content minmax(0, 1fr);
         }
     }
 
@@ -1086,12 +1166,13 @@
         position: sticky;
         top: 0;
         z-index: 1;
-        background: var(--bs-body-bg, #fff);
-        font-family: $font-family-monospace;
-        font-size: 0.75rem;
-        font-weight: 600;
-        padding: 0.25rem 0;
-        border-bottom: 2px solid rgba(0, 0, 0, 0.12);
+        background: var(--wg-surface);
+        font: 600 11px var(--wg-sans);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--wg-muted);
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--wg-line-strong);
         white-space: nowrap;
     }
 
@@ -1099,16 +1180,27 @@
         grid-column: 1 / -1;
         display: grid;
         grid-template-columns: subgrid;
-        align-items: start;
+        align-items: baseline;
         box-sizing: border-box;
-        border-bottom: 1px solid rgba(0, 0, 0, 0.06);
-        font-family: $font-family-monospace;
-        font-size: 0.75rem;
-        padding: 0.1rem 0;
+        border-bottom: 1px solid var(--wg-line);
+        font: 400 13px / 1.5 var(--wg-mono);
+        padding: 8px 16px;
         white-space: nowrap;
 
+        &:hover {
+            background: var(--wg-surface2);
+        }
+
         .timestamp {
-            color: var(--bs-secondary-color);
+            color: var(--wg-muted);
+        }
+
+        .username {
+            font-weight: 500;
+        }
+
+        .session a {
+            color: var(--wg-accent-strong);
         }
 
         .content {
@@ -1117,23 +1209,20 @@
             align-items: center;
             min-width: 0;
             white-space: normal;
-            column-gap: 1rem;
+            column-gap: 12px;
+            row-gap: 2px;
+            font: 400 14px / 1.5 var(--wg-sans);
 
             .text {
-                font-weight: bold;
+                font-weight: 500;
             }
 
             .key-value {
                 white-space: nowrap;
-                gap: .75rem;
+                font: 400 12px var(--wg-mono);
 
                 .key {
-                    color: var(--bs-secondary-color);
-                    font-style: italic;
-                }
-
-                .value {
-                    font-style: italic;
+                    color: var(--wg-muted);
                 }
             }
         }
@@ -1142,33 +1231,81 @@
             display: flex;
             flex-wrap: wrap;
             align-items: center;
-            gap: 0.5em;
+            gap: 4px 6px;
 
-            .event-label {
-                font-weight: 700;
+            strong {
+                font-weight: 600;
+                overflow-wrap: anywhere;
             }
 
-            &.auth-failed {
-                .event-label {
-                    color: var(--bs-danger-text-emphasis, #dc3545);
-                }
+            .event-label {
+                font-weight: 600;
+            }
 
-                .auth-failed-reason {
-                    background: rgba(var(--bs-danger-rgb, 220, 53, 69), 0.16);
-                    border: 1px solid rgba(var(--bs-danger-rgb, 220, 53, 69), 0.34);
-                    color: var(--bs-danger-text-emphasis, #dc3545);
-                }
+            &.auth-failed .event-label {
+                color: var(--wg-danger);
             }
         }
     }
 
+    .source-tag,
+    .tag {
+        display: inline-block;
+        font: 600 11px / 1.6 var(--wg-mono);
+        padding: 0 7px;
+        border-radius: 5px;
+        color: var(--wg-muted);
+        background: var(--wg-surface2);
+        white-space: nowrap;
+    }
+
+    .source-tag {
+        min-width: 52px;
+        text-align: center;
+
+        &.audit {
+            color: var(--wg-accent-strong);
+            background: var(--wg-accent-soft);
+        }
+
+        &.danger {
+            color: var(--wg-danger);
+            background: var(--wg-danger-soft);
+        }
+    }
+
+    .tag {
+        &.danger {
+            color: var(--wg-danger);
+            background: var(--wg-danger-soft);
+        }
+
+        &.warn {
+            color: var(--wg-warn);
+            background: var(--wg-warn-soft);
+        }
+    }
+
     .load-older-footer {
-        padding: 0.75rem 0;
+        display: flex;
+        justify-content: center;
+        padding: 14px 16px;
     }
 
     .end-of-log {
-        font-family: $font-family-monospace;
-        font-size: 0.75rem;
+        padding: 14px 16px;
+        text-align: center;
+        color: var(--wg-muted);
+        font: 400 12px var(--wg-mono);
     }
 
+    @media (max-width: 640px) {
+        .log-row {
+            padding: 8px 12px;
+        }
+
+        .log-header {
+            padding: 10px 12px;
+        }
+    }
 </style>

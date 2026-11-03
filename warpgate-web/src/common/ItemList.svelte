@@ -30,7 +30,7 @@
 </script>
 
 <script lang="ts" generics="T, G = unknown, GK = unknown">
-    import { Input } from '@sveltestrap/sveltestrap'
+    import { Search } from '@lucide/svelte'
     import {
         combineLatest,
         debounceTime,
@@ -208,14 +208,19 @@
 {#if !list}
     <DelayedSpinner />
 {:else}
-    <div class="d-flex align-items-center mb-2" hidden={!loaded}>
+    <div class="item-list-header" hidden={!loaded}>
         <!-- either filtering or not filtering and there are at least some items at all -->
         {#if showSearch && (filter || !!list.length)}
-            <Input
-                bind:value={filter}
-                placeholder="Search..."
-                class="flex-grow-1"
-            />
+            <div class="item-list-search">
+                <Search size={16} aria-hidden="true" />
+                <input
+                    type="search"
+                    class="form-control"
+                    bind:value={filter}
+                    placeholder="Search..."
+                    aria-label="Search"
+                >
+            </div>
         {/if}
         {@render header?.(list, {
             available: built.keys.length > 0 && !filter,
@@ -255,3 +260,38 @@
 {#if pageSize && total > pageSize}
     <Pagination {total} bind:page {pageSize} />
 {/if}
+
+<style lang="scss">
+    .item-list-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 12px;
+
+        &:empty {
+            display: none;
+        }
+    }
+
+    .item-list-search {
+        position: relative;
+        display: flex;
+        align-items: center;
+        flex: 1 1 260px;
+        min-width: 0;
+
+        :global(svg) {
+            position: absolute;
+            left: 12px;
+            color: var(--wg-muted);
+            pointer-events: none;
+        }
+
+        input {
+            height: 42px;
+            padding-left: 38px;
+            font-size: 15px;
+        }
+    }
+</style>

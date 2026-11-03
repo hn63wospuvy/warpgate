@@ -1,20 +1,21 @@
 <script lang="ts">
-    import { faUser } from '@fortawesome/free-regular-svg-icons'
-    import { Badge } from '@sveltestrap/sveltestrap'
+    import { UserRound } from '@lucide/svelte'
     import { adminPermissions } from 'admin/lib/store'
-    import Fa from 'svelte-fa'
+    import EntityChip from './EntityChip.svelte'
 
-    export let id: string | undefined
-    export let name: string
+    interface Props {
+        id: string | undefined
+        name: string
+    }
+
+    let { id, name }: Props = $props()
 </script>
 
-<Badge
+<EntityChip
+    icon={UserRound}
+    tone="user"
+    {name}
     href={$adminPermissions.usersEdit && id
         ? `#/config/users/${id}`
         : undefined}
-    color="success"
-    class="d-flex align-items-center"
->
-    <Fa icon={faUser} class="me-2" />
-    {name}
-</Badge>
+/>

@@ -7,11 +7,11 @@
     }
 
     let { date }: Props = $props()
-    let span = $state<HTMLElement>()
+    let element = $state<HTMLElement>()
 </script>
 
-<span bind:this={span}>{timeAgo(date)}</span>
+<time bind:this={element} datetime={date.toISOString()}>{timeAgo(date)}</time>
 
-<Tooltip target={span} placement="top" delay="500">
+<Tooltip target={element} placement="top" delay="500">
     {date.toLocaleString()}
 </Tooltip>

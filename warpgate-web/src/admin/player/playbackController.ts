@@ -9,9 +9,12 @@ import { type Keyframe, keyframeBefore, RangeStream } from './rangeStream'
 // always leaves `live`.
 export type PlayerMode = 'paused' | 'playing' | 'live'
 
-// How often playback advances, and by how much.
+// How often playback advances, and by how much (at 1× speed).
 const STEP_INTERVAL_MS = 100
 const STEP_S = 0.1
+
+// Playback speeds offered by the player toolbar.
+export const PLAYBACK_SPEEDS = [1, 2, 4, 8] as const
 
 interface TimedItem {
     time: number
@@ -50,6 +53,8 @@ export class PlaybackController<T extends TimedItem> {
     readonly seekPercent = writable(0)
     // null until the live stream reports; true while the session is still running.
     readonly sessionIsLive = writable<boolean | null>(null)
+    // Playback rate multiplier applied by the stepper.
+    readonly speed = writable(1)
 
     private readonly data: RangeStream
     private stream: LiveRecordingStream | null = null
@@ -62,6 +67,7 @@ export class PlaybackController<T extends TimedItem> {
     private currentMode: PlayerMode = 'paused'
     private currentTimestamp = 0
     private currentDuration = 0
+    private currentSpeed = 1
 
     constructor(
         private readonly urls: { data: string; stream: string },
@@ -142,6 +148,21 @@ export class PlaybackController<T extends TimedItem> {
         this.stream?.pause()
         this.currentMode = 'paused'
         this.publish()
+        this.seek(time, true)
+    }
+
+    setSpeed(speed: number): void {
+        this.currentSpeed = speed > 0 ? speed : 1
+        this.speed.set(this.currentSpeed)
+    }
+
+    // Jump to a point in the recording without changing the play/pause state (a
+    // live tail is left, since live items would fight the jump).
+    jumpTo(time: number): void {
+        if (this.currentMode === 'live') {
+            this.scrub(time)
+            return
+        }
         this.seek(time, true)
     }
 
@@ -278,7 +299,10 @@ export class PlaybackController<T extends TimedItem> {
             this.currentTimestamp < this.currentDuration
         ) {
             this.seek(
-                Math.min(this.currentDuration, this.currentTimestamp + STEP_S),
+                Math.min(
+                    this.currentDuration,
+                    this.currentTimestamp + STEP_S * this.currentSpeed,
+                ),
             )
         }
         setTimeout(this.step, STEP_INTERVAL_MS)
