@@ -191,6 +191,12 @@ pub struct TargetMySqlOptions {
 
     #[serde(default)]
     pub default_database_name: Option<String>,
+
+    /// Marks a production database: the web database console asks for an explicit
+    /// confirmation before running a statement that is not read-only.
+    #[serde(default)]
+    #[oai(default)]
+    pub production: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq, Default, Enum)]
@@ -230,6 +236,12 @@ pub struct TargetPostgresOptions {
 
     #[serde(default)]
     pub protocol_version: PostgresProtocolVersion,
+
+    /// Marks a production database: the web database console asks for an explicit
+    /// confirmation before running a statement that is not read-only.
+    #[serde(default)]
+    #[oai(default)]
+    pub production: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, PartialEq, Eq, Object)]
@@ -744,6 +756,8 @@ mod tests {
         let empty_password = DatabaseTargetAuth::Password(DatabaseTargetPasswordAuth::default());
         assert_eq!(mysql.auth, empty_password);
         assert_eq!(postgres.auth, empty_password);
+        assert!(!mysql.production);
+        assert!(!postgres.production);
     }
 
     #[test]
