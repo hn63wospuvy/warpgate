@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { ChevronDown, FolderTree, Plus } from '@lucide/svelte'
     import {
         Alert,
         Dropdown,
@@ -6,7 +7,16 @@
         DropdownMenu,
         DropdownToggle,
     } from '@sveltestrap/sveltestrap'
-    import { api, type Target, type TargetGroup } from 'admin/lib/api'
+    import {
+        api,
+        type Role,
+        type Target,
+        type TargetGroup,
+    } from 'admin/lib/api'
+    import PageHeader from 'common/ui/PageHeader.svelte'
+    import ListSurface from '../ui/ListSurface.svelte'
+    import { memoAsync } from '../ui/memo'
+    import TargetRow from './TargetRow.svelte'
     import { autosave } from 'common/autosave'
     import CollapsibleGroupHeader from 'common/CollapsibleGroupHeader.svelte'
     import EmptyState from 'common/EmptyState.svelte'
@@ -18,7 +28,6 @@
         type PaginatedResponse,
     } from 'common/ItemList.svelte'
     import ListOverflowMenu from 'common/ListOverflowMenu.svelte'
-    import { TARGET_KIND_LABELS } from 'common/targetKinds'
     import { compare as naturalCompareFactory } from 'natural-orderby'
     import { from, map, type Observable } from 'rxjs'
     import { link } from 'svelte-spa-router'
@@ -27,6 +36,12 @@
     let error: string | undefined = $state()
     let groups: TargetGroup[] = $state([])
     let selectedGroup: TargetGroup | undefined = $state()
+
+    // Role chips of each visible row, fetched lazily and cached
+    const loadRoles = memoAsync<string, Role[]>(
+        id => api.getTargetRoles({ id }),
+        [],
+    )
 
     const [collapsedGroups] = autosave<string[]>(
         'admin-target-list:collapsed-groups',
@@ -79,105 +94,110 @@
     }
 </script>
 
-<div>
-    <div class="page-summary-bar">
-        <h1>targets</h1>
-        <div class="d-flex gap-2 ms-auto">
-            {#if groups.length > 0}
-                <Dropdown>
-                    <DropdownToggle caret>
-                        {selectedGroup?.name ?? 'All groups'}
-                    </DropdownToggle>
-                    <DropdownMenu>
-                        <DropdownItem
-                            onclick={() => {
-                                selectedGroup = undefined
-                            }}
-                        >
-                            All groups
-                        </DropdownItem>
-                        {#each groups as group (group.id)}
-                            <DropdownItem
-                                onclick={() => {
-                                    selectedGroup = group
-                                }}
-                                class="d-flex align-items-center gap-2"
-                            >
-                                {#if group.color}
-                                    <GroupColorIcon color={group.color} />
-                                {/if}
-                                {group.name}
-                            </DropdownItem>
-                        {/each}
-                    </DropdownMenu>
-                </Dropdown>
-            {/if}
+<div class="targets-page">
+    <PageHeader
+        title="Target configuration"
+        subtitle="Servers, databases and web apps behind Warpgate."
+    >
+        {#snippet actions()}
+            <a class="btn btn-secondary" href="/config/target-groups" use:link>
+                <FolderTree size={16} />
+                Target groups
+            </a>
             <a
                 class="btn btn-primary"
                 href="/config/targets/create"
                 class:disabled={!$adminPermissions.targetsCreate}
                 use:link
             >
-                Add a target
+                <Plus size={16} />
+                Add target
             </a>
-        </div>
-    </div>
+        {/snippet}
+    </PageHeader>
 
     {#if error}
         <Alert color="danger">{error}</Alert>
     {/if}
 
-    {#key selectedGroup}
-        <ItemList
-            load={getTargets}
-            showSearch={true}
-            groupObject={groupInfoFromTarget}
-            groupKey={group => group.id}
-            virtual
-            bind:collapsedGroups={$collapsedGroups}
-        >
-            {#snippet header(_items, groupControls)}
-                <ListOverflowMenu {groupControls} />
-            {/snippet}
-            {#snippet empty()}
-                <EmptyState
-                    title="No targets yet"
-                    hint="Targets are destinations on the internal network that your users will connect to"
-                />
-            {/snippet}
-            {#snippet groupHeader(group, state)}
-                <CollapsibleGroupHeader {group} {state} />
-            {/snippet}
-            {#snippet item(target)}
-                <a
-                    class="list-group-item list-group-item-action"
-                    href="/config/targets/{target.id}"
-                    use:link
-                >
-                    <div class="me-auto">
-                        <div class="d-flex align-items-center gap-2">
-                            <strong>
-                                {target.name}
-                            </strong>
-                        </div>
-                        {#if target.description}
-                            <small class="d-block text-muted"
-                                >{target.description}</small
+    <ListSurface>
+        {#key selectedGroup}
+            <ItemList
+                load={getTargets}
+                showSearch={true}
+                groupObject={groupInfoFromTarget}
+                groupKey={group => group.id}
+                virtual
+                bind:collapsedGroups={$collapsedGroups}
+            >
+                {#snippet header(_items, groupControls)}
+                    {#if groups.length > 0}
+                        <Dropdown>
+                            <DropdownToggle color="secondary" class="group-filter">
+                                {#if selectedGroup?.color}
+                                    <GroupColorIcon color={selectedGroup.color} />
+                                {/if}
+                                {selectedGroup?.name ?? 'All groups'}
+                                <ChevronDown size={14} />
+                            </DropdownToggle>
+                            <DropdownMenu end>
+                                <DropdownItem
+                                    onclick={() => {
+                                        selectedGroup = undefined
+                                    }}
+                                >
+                                    All groups
+                                </DropdownItem>
+                                {#each groups as group (group.id)}
+                                    <DropdownItem
+                                        onclick={() => {
+                                            selectedGroup = group
+                                        }}
+                                        class="d-flex align-items-center gap-2"
+                                    >
+                                        <GroupColorIcon
+                                            color={group.color ?? ''}
+                                        />
+                                        {group.name}
+                                    </DropdownItem>
+                                {/each}
+                            </DropdownMenu>
+                        </Dropdown>
+                    {/if}
+                    <ListOverflowMenu {groupControls} />
+                {/snippet}
+                {#snippet empty()}
+                    <EmptyState
+                        title="No targets yet"
+                        hint="Targets are destinations on the internal network that your users will connect to"
+                    >
+                        {#if $adminPermissions.targetsCreate}
+                            <a
+                                class="btn btn-primary"
+                                href="/config/targets/create"
+                                use:link
                             >
+                                <Plus size={16} />
+                                Add target
+                            </a>
                         {/if}
-                    </div>
-                    <small class="text-muted ms-auto">
-                        {TARGET_KIND_LABELS[target.options.kind]}
-                    </small>
-                </a>
-            {/snippet}
-        </ItemList>
-    {/key}
+                    </EmptyState>
+                {/snippet}
+                {#snippet groupHeader(group, state)}
+                    <CollapsibleGroupHeader {group} {state} />
+                {/snippet}
+                {#snippet item(target)}
+                    <TargetRow {target} {loadRoles} />
+                {/snippet}
+            </ItemList>
+        {/key}
+    </ListSurface>
 </div>
 
-<style lang="scss">
-    .list-group-item {
+<style>
+    .targets-page {
         display: flex;
-        align-items: center;
+        flex-direction: column;
+        min-width: 0;
     }
 </style>

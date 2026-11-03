@@ -1,18 +1,23 @@
 <script lang="ts">
     import { Tooltip } from '@sveltestrap/sveltestrap'
     import type { AdminRole } from 'admin/lib/api'
+    import { uuid } from 'common/helpers'
     import { ADMIN_PERMISSIONS } from '../lib/store'
 
-    export let role: AdminRole
-
-    // unique id for tooltip target
-    const id = `role-${role.id}`
-
-    function permissionCount(role: AdminRole): number {
-        return ADMIN_PERMISSIONS.reduce((n, p) => n + (role[p.key] ? 1 : 0), 0)
+    interface Props {
+        role: AdminRole
     }
 
-    function permissionLists(role: AdminRole): [string, string][] {
+    const { role }: Props = $props()
+
+    // Unique per instance: the same role's badge can appear more than once
+    const id = `admin-role-perms-${uuid()}`
+
+    const count = $derived(
+        ADMIN_PERMISSIONS.reduce((n, p) => n + (role[p.key] ? 1 : 0), 0),
+    )
+
+    const lists = $derived.by(() => {
         const categories = [
             ...new Set(
                 ADMIN_PERMISSIONS.filter(p => role[p.key]).map(p => p.category),
@@ -29,19 +34,28 @@
                 return [cat, perms.join(', ')] as [string, string]
             })
             .filter((x): x is [string, string] => !!x)
-    }
+    })
 </script>
 
-<span class="badge bg-secondary" {id}>
-    {permissionCount(role)}
-    {permissionCount(role) === 1 ? 'permission' : 'permissions'}
+<span class="perm-count" {id}>
+    {count}
+    {count === 1 ? 'permission' : 'permissions'}
 </span>
 <Tooltip target={id} delay="250">
     <div class="text-start">
-        {#each permissionLists(
-            role,
-        ) as [category, perms] (`${category}:${JSON.stringify(perms)}`)}
-            <div>{category}: <span class="text-muted">{perms}</span></div>
+        {#each lists as [category, perms] (category)}
+            <div>{category}: <span class="opacity-75">{perms}</span></div>
         {/each}
     </div>
 </Tooltip>
+
+<style>
+    .perm-count {
+        font: 500 12px var(--wg-mono);
+        padding: 3px 8px;
+        border-radius: 6px;
+        background: var(--wg-surface2);
+        color: var(--wg-muted);
+        white-space: nowrap;
+    }
+</style>

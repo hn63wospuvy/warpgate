@@ -32,16 +32,6 @@
         flex-direction: column;
         min-width: 0;
 
-        // ItemList's search row
-        & > :global(.d-flex.align-items-center.mb-2) {
-            gap: 8px;
-            margin-bottom: 12px !important;
-        }
-
-        & > :global(.d-flex > input.form-control) {
-            height: 42px;
-        }
-
         :global(.list-group) {
             --bs-list-group-bg: var(--wg-surface);
             background: var(--wg-surface);

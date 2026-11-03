@@ -1,22 +1,29 @@
 <script lang="ts">
     import {
-        Dropdown,
-        DropdownItem,
-        DropdownMenu,
-        DropdownToggle,
-    } from '@sveltestrap/sveltestrap'
-    import { api, type LdapServerResponse, type User } from 'admin/lib/api'
-    import { adminPermissions } from 'admin/lib/store'
+        api,
+        type LdapServerResponse,
+        type User,
+        type UserRoleAssignmentResponse,
+    } from 'admin/lib/api'
+    import EmptyState from 'common/EmptyState.svelte'
     import ItemList, {
         type LoadOptions,
         type PaginatedResponse,
     } from 'common/ItemList.svelte'
     import { compare as naturalCompareFactory } from 'natural-orderby'
     import { from, map, type Observable } from 'rxjs'
-    import { onMount } from 'svelte'
-    import { link, push } from 'svelte-spa-router'
+    import ListSurface from '../ui/ListSurface.svelte'
+    import { memoAsync } from '../ui/memo'
+    import UserRow from './UserRow.svelte'
 
     let ldapServers = $state<LdapServerResponse[]>([])
+    let lockedUsernames = $state<Set<string>>(new Set())
+
+    // Per-row role lookups, cached for the lifetime of this list
+    const loadRoles = memoAsync<string, UserRoleAssignmentResponse[]>(
+        id => api.getUserRoles({ id }),
+        [],
+    )
 
     function getUsers(
         options: LoadOptions,
@@ -43,71 +50,35 @@
         )
     }
 
-    onMount(() => {
-        api.getLdapServers().then(servers => {
+    api.getLdapServers()
+        .then(servers => {
             ldapServers = servers
         })
-    })
+        .catch(() => undefined)
+
+    // Accounts locked by login protection get a "Locked" status pill
+    api.listLockedUsers()
+        .then(locked => {
+            lockedUsernames = new Set(locked.map(l => l.username))
+        })
+        .catch(() => undefined)
 </script>
 
-<div class="container-max-md">
-    <div class="page-summary-bar">
-        <h1>users</h1>
-        <a
-            class="btn btn-primary ms-auto"
-            href="/config/users/create"
-            class:disabled={!$adminPermissions.usersCreate}
-            use:link
-        >
-            Add a user
-        </a>
-        {#if ldapServers.length > 0}
-            <Dropdown>
-                <DropdownToggle caret> Add from LDAP </DropdownToggle>
-                <DropdownMenu>
-                    {#each ldapServers as server (server.id)}
-                        <DropdownItem
-                            onclick={() => {
-                                push(`/config/ldap-servers/${server.id}/users`)
-                            }}
-                            disabled={!$adminPermissions.usersCreate}
-                        >
-                            {server.name}
-                        </DropdownItem>
-                    {/each}
-                </DropdownMenu>
-            </Dropdown>
-        {/if}
-    </div>
-
+<ListSurface>
     <ItemList load={getUsers} showSearch={true} virtual>
         {#snippet item(user)}
-            <a
-                class="list-group-item list-group-item-action"
-                href="/config/users/{user.id}"
-                use:link
-            >
-                <div>
-                    <strong class="me-auto">
-                        {user.username}
-                    </strong>
-                    {#if user.description}
-                        <small class="d-block text-muted"
-                            >{user.description}</small
-                        >
-                    {/if}
-                </div>
-                {#if user.ldapServerId}
-                    <span class="badge bg-info ms-auto"> LDAP </span>
-                {/if}
-            </a>
+            <UserRow
+                {user}
+                ldapServer={ldapServers.find(s => s.id === user.ldapServerId)}
+                locked={lockedUsernames.has(user.username)}
+                {loadRoles}
+            />
+        {/snippet}
+        {#snippet empty()}
+            <EmptyState
+                title="No users yet"
+                hint="Users sign in to Warpgate and get access to targets through their roles"
+            />
         {/snippet}
     </ItemList>
-</div>
-
-<style lang="scss">
-    .list-group-item {
-        display: flex;
-        align-items: center;
-    }
-</style>
+</ListSurface>

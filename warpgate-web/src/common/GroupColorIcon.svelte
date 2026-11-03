@@ -1,7 +1,6 @@
 <script lang="ts">
-    import { faChevronRight, faCircle } from '@fortawesome/free-solid-svg-icons'
+    import { ChevronRight } from '@lucide/svelte'
     import type { BootstrapThemeColor } from 'gateway/lib/api'
-    import Fa from 'svelte-fa'
 
     const {
         color,
@@ -12,8 +11,30 @@
     } = $props()
 </script>
 
-<Fa
-    fw
-    icon={collapsed ? faChevronRight : faCircle}
-    class="text-{color.toLowerCase()}"
-/>
+<span
+    class="group-color-icon text-{(color || 'secondary').toLowerCase()}"
+    aria-hidden="true"
+>
+    {#if collapsed}
+        <ChevronRight size={14} />
+    {:else}
+        <span class="dot"></span>
+    {/if}
+</span>
+
+<style>
+    .group-color-icon {
+        display: inline-grid;
+        place-items: center;
+        width: 16px;
+        height: 16px;
+        flex: none;
+    }
+
+    .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 99px;
+        background: currentColor;
+    }
+</style>

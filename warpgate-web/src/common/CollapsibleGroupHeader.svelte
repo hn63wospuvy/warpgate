@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { faChevronRight, faCircle } from '@fortawesome/free-solid-svg-icons'
+    import { ChevronDown } from '@lucide/svelte'
     import GroupColorIcon from './GroupColorIcon.svelte'
     import type { ResolvedGroup } from './groups'
     import type { GroupState } from './ItemList.svelte'
@@ -14,20 +14,69 @@
 
 {#snippet label()}
     <GroupColorIcon color={group.color} collapsed={state.collapsed} />
-    <span class="h5 mb-0">{group.name}</span>
+    <span class="name">{group.name}</span>
 {/snippet}
 
 {#if state.collapsible}
     <button
         type="button"
-        class="btn btn-link text-decoration-none d-flex align-items-center gap-2 p-0 text-start mb-2 mt-4"
+        class="group-header"
         aria-expanded={!state.collapsed}
         onclick={state.toggle}
     >
         {@render label()}
+        {#if !state.collapsed}
+            <span class="toggle" aria-hidden="true">
+                <ChevronDown size={14} />
+            </span>
+        {/if}
     </button>
 {:else}
-    <div class="d-flex align-items-center gap-2 mb-2 mt-4">
-        {@render label()}
-    </div>
+    <div class="group-header">{@render label()}</div>
 {/if}
+
+<style lang="scss">
+    .group-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 9px 18px;
+        border: 0;
+        border-bottom: 1px solid var(--wg-line);
+        background: var(--wg-surface2);
+        color: var(--wg-text);
+        text-align: left;
+        font: 600 12px var(--wg-sans);
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+    }
+
+    button.group-header {
+        cursor: pointer;
+
+        &:hover .toggle {
+            opacity: 1;
+        }
+
+        &:focus-visible {
+            outline: none;
+            box-shadow: inset 0 0 0 2px var(--wg-accent);
+        }
+    }
+
+    .name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .toggle {
+        display: grid;
+        place-items: center;
+        color: var(--wg-muted);
+        opacity: 0.6;
+    }
+</style>

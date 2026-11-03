@@ -1,7 +1,8 @@
 <script lang="ts">
-    import { Alert } from '@sveltestrap/sveltestrap'
+    import { ChevronRight, ShieldUser } from '@lucide/svelte'
     import { type AdminRole, api } from 'admin/lib/api'
     import PermissionGate from 'admin/lib/PermissionGate.svelte'
+    import EmptyState from 'common/EmptyState.svelte'
     import ItemList, {
         type LoadOptions,
         type PaginatedResponse,
@@ -10,6 +11,7 @@
     import { link } from 'svelte-spa-router'
     import { adminPermissions } from '../lib/store'
     import AdminRolePermissionsBadge from './AdminRolePermissionsBadge.svelte'
+    import ListSurface from './ui/ListSurface.svelte'
 
     function loadRoles(
         options: LoadOptions,
@@ -27,50 +29,39 @@
     }
 </script>
 
-<div class="container-max-md">
-    <PermissionGate
-        perm="adminRolesManage"
-        message="You have no permission to manage admin roles."
-    >
-        <div class="page-summary-bar">
-            <div>
-                <h1>admin roles</h1>
-                <div class="text-muted">permissions for administrators</div>
-            </div>
-            <a
-                class="btn btn-primary ms-auto"
-                href="/config/admin-roles/create"
-                use:link
-            >
-                Create
-            </a>
-        </div>
-
+<PermissionGate
+    perm="adminRolesManage"
+    message="You have no permission to manage admin roles."
+>
+    <ListSurface>
         <ItemList load={loadRoles} showSearch={true}>
             {#snippet item(role)}
                 <a
-                    class="list-group-item list-group-item-action d-flex align-items-center"
+                    class="list-group-item list-group-item-action"
                     href="/config/admin-roles/{role.id}"
                     use:link
                 >
-                    <div>
-                        <strong class="me-auto">
-                            {role.name}
-                        </strong>
-                        {#if role.description}
-                            <small class="d-block text-muted"
-                                >{role.description}</small
-                            >
-                        {/if}
+                    <div class="row-lead">
+                        <div class="row-tile"><ShieldUser size={17} /></div>
+                        <div class="row-text">
+                            <div class="row-title mono">{role.name}</div>
+                            {#if role.description}
+                                <div class="row-desc">{role.description}</div>
+                            {/if}
+                        </div>
                     </div>
-                    <span class="ms-auto">
+                    <div class="row-end">
                         <AdminRolePermissionsBadge {role} />
-                    </span>
+                        <ChevronRight size={16} />
+                    </div>
                 </a>
             {/snippet}
             {#snippet empty()}
-                <Alert color="info">No admin roles defined</Alert>
+                <EmptyState
+                    title="No admin roles defined"
+                    hint="Admin roles grant users access to parts of this admin UI"
+                />
             {/snippet}
         </ItemList>
-    </PermissionGate>
-</div>
+    </ListSurface>
+</PermissionGate>

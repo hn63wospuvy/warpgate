@@ -49,7 +49,8 @@
             asyncComponent: () => import('./users/User.svelte'),
         }),
         '/users': wrap({
-            asyncComponent: () => import('./users/Users.svelte'),
+            asyncComponent: () => import('./UsersAndRoles.svelte'),
+            props: { tab: 'users' },
         }),
         '/parameters': wrap({
             asyncComponent: () => import('./Parameters.svelte'),
@@ -58,10 +59,12 @@
             asyncComponent: () => import('./Policies.svelte'),
         }),
         '/access-roles': wrap({
-            asyncComponent: () => import('./AccessRoles.svelte'),
+            asyncComponent: () => import('./UsersAndRoles.svelte'),
+            props: { tab: 'roles' },
         }),
         '/admin-roles': wrap({
-            asyncComponent: () => import('./AdminRoles.svelte'),
+            asyncComponent: () => import('./UsersAndRoles.svelte'),
+            props: { tab: 'admin-roles' },
         }),
         '/targets': wrap({
             asyncComponent: () => import('./targets/Targets.svelte'),

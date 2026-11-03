@@ -1,13 +1,24 @@
 <script lang="ts">
-    import { api, type Role } from 'admin/lib/api'
+    import { api, type Role, type Target, type User } from 'admin/lib/api'
+    import EmptyState from 'common/EmptyState.svelte'
     import ItemList, {
         type LoadOptions,
         type PaginatedResponse,
     } from 'common/ItemList.svelte'
     import { compare as naturalCompareFactory } from 'natural-orderby'
     import { from, map, type Observable } from 'rxjs'
-    import { link } from 'svelte-spa-router'
-    import { adminPermissions } from '../lib/store'
+    import RoleRow from './RoleRow.svelte'
+    import ListSurface from './ui/ListSurface.svelte'
+    import { memoAsync } from './ui/memo'
+
+    const loadUsers = memoAsync<string, User[] | undefined>(
+        id => api.getRoleUsers({ id }),
+        undefined,
+    )
+    const loadTargets = memoAsync<string, Target[] | undefined>(
+        id => api.getRoleTargets({ id }),
+        undefined,
+    )
 
     function getRoles(
         options: LoadOptions,
@@ -35,44 +46,16 @@
     }
 </script>
 
-<div class="container-max-md">
-    <div class="page-summary-bar">
-        <h1>roles</h1>
-        <a
-            class="btn btn-primary ms-auto"
-            href="/config/access-roles/create"
-            class:disabled={!$adminPermissions.accessRolesCreate}
-            use:link
-        >
-            Add a role
-        </a>
-    </div>
-
+<ListSurface>
     <ItemList load={getRoles} showSearch={true}>
         {#snippet item(role)}
-            <a
-                class="list-group-item list-group-item-action"
-                href="/config/access-roles/{role.id}"
-                use:link
-            >
-                <div>
-                    <strong class="me-auto">
-                        {role.name}
-                    </strong>
-                    {#if role.description}
-                        <small class="d-block text-muted"
-                            >{role.description}</small
-                        >
-                    {/if}
-                </div>
-            </a>
+            <RoleRow {role} {loadUsers} {loadTargets} />
+        {/snippet}
+        {#snippet empty()}
+            <EmptyState
+                title="No roles yet"
+                hint="Roles connect users to the targets they may access"
+            />
         {/snippet}
     </ItemList>
-</div>
-
-<style lang="scss">
-    .list-group-item {
-        display: flex;
-        align-items: center;
-    }
-</style>
+</ListSurface>
