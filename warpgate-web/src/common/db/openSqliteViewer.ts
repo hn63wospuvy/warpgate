@@ -3,6 +3,7 @@
 // Everything heavy (sql.js, its wasm, the console UI) is imported on first use.
 
 import { mount, unmount } from 'svelte'
+import type { SqliteAdapterOptions } from './sqliteAdapter'
 
 export interface SqliteTableSummary {
     name: string
@@ -31,11 +32,12 @@ export async function summarizeSqlite(
 export async function openSqliteViewer(
     name: string,
     bytes: Uint8Array,
+    options: SqliteAdapterOptions = {},
 ): Promise<void> {
     const [{ createSqliteAdapter }, { default: DbConsole }] = await Promise.all(
         [import('./sqliteAdapter'), import('./DbConsole.svelte')],
     )
-    const adapter = await createSqliteAdapter(name, bytes)
+    const adapter = await createSqliteAdapter(name, bytes, options)
 
     const host = document.createElement('div')
     host.className = 'wg-db-overlay'

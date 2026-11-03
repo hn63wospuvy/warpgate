@@ -170,3 +170,67 @@ export async function aiAssist(
         usage: body.usage,
     }
 }
+
+// --- database console: AI query ------------------------------------------
+
+export type AiSqlEngine = 'mysql' | 'postgres' | 'sqlite'
+
+export interface AiSqlRun {
+    sql: string
+    status: 'rows' | 'ok' | 'error'
+    message?: string
+    row_count?: number
+    rows_affected?: number
+    truncated?: boolean
+    columns?: string[]
+    /** First rows as TSV; the server only forwards it when output sharing is on */
+    sample?: string
+}
+
+export type AiSqlTurn =
+    | { kind: 'user'; text: string }
+    | { kind: 'assistant'; text: string; sql?: string }
+    | ({ kind: 'run' } & AiSqlRun)
+
+export interface AiSqlRequest {
+    provider_id: string
+    model: string
+    session_id: string
+    engine: AiSqlEngine
+    question: string
+    history: AiSqlTurn[]
+    server_version?: string
+    database?: string
+    current_schema?: string
+    schema?: string
+    editor_sql?: string
+}
+
+export interface AiSqlResponse {
+    message: string
+    sql: string | null
+    /** Warpgate's own classification of `sql` */
+    read_only: boolean
+}
+
+export async function aiSql(
+    request: AiSqlRequest,
+    signal?: AbortSignal,
+): Promise<AiSqlResponse> {
+    const response = await fetch(`${API_BASE}/ai/sql`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+        signal,
+    })
+    if (!response.ok) {
+        throw await errorFromResponse(response)
+    }
+    const body = (await response.json()) as Partial<AiSqlResponse>
+    return {
+        message: typeof body.message === 'string' ? body.message : '',
+        sql: typeof body.sql === 'string' && body.sql.trim() ? body.sql : null,
+        read_only: !!body.read_only,
+    }
+}

@@ -22,7 +22,8 @@ use warpgate_tls::TlsMode;
 use crate::classify::Dialect;
 use crate::error::WebDbError;
 use crate::types::{
-    DbCell, DbColumn, DbColumnKey, DbKind, DbResultColumn, DbTable, DbTableKind, DbTableStructure,
+    DbCell, DbColumn, DbColumnKey, DbKind, DbResultColumn, DbSchemaColumn, DbTable, DbTableKind,
+    DbTableStructure,
 };
 
 /// Server-side statement timeout requested at connect (best effort)
@@ -42,6 +43,9 @@ pub const MAX_CELL_BYTES: usize = 64 * 1024;
 pub const MAX_RESULT_BYTES: usize = 8 * 1024 * 1024;
 
 pub const ELLIPSIS: char = '…';
+
+/// Most columns returned by a schema overview
+pub const MAX_SCHEMA_COLUMNS: usize = 20_000;
 
 /// Postgres: "cannot execute … in a read-only transaction"; MySQL 1792
 /// (`ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION`) has the same SQLSTATE
@@ -345,6 +349,17 @@ impl DbConnection {
         Box::pin(self.list_tables_impl())
     }
 
+    /// The databases the user may connect to (Postgres) or see (MySQL)
+    pub fn list_databases(&mut self) -> BoxFuture<'_, Result<Vec<String>, sqlx::Error>> {
+        Box::pin(self.list_databases_impl())
+    }
+
+    /// Every column of every table / view (as listed by [`Self::list_tables`]),
+    /// in table and column order, capped at [`MAX_SCHEMA_COLUMNS`]
+    pub fn schema_overview(&mut self) -> BoxFuture<'_, Result<Vec<DbSchemaColumn>, sqlx::Error>> {
+        Box::pin(self.schema_overview_impl())
+    }
+
     /// `None` if there is no such table
     pub fn table_structure<'a>(
         &'a mut self,
@@ -587,6 +602,88 @@ impl DbConnection {
                         _ => DbTableKind::Table,
                     },
                     row_estimate: next().and_then(|n| n.parse().ok()),
+                }
+            })
+            .collect())
+    }
+
+    async fn list_databases_impl(&mut self) -> Result<Vec<String>, sqlx::Error> {
+        let rows = match self {
+            Self::Postgres(conn) => text_rows_pg(
+                &sqlx::query(
+                    r"SELECT datname::text FROM pg_catalog.pg_database
+                    WHERE datallowconn AND NOT datistemplate
+                        AND has_database_privilege(datname, 'CONNECT')
+                    ORDER BY 1",
+                )
+                .fetch_all(&mut *conn)
+                .await?,
+            )?,
+            Self::MySql(conn) => text_rows_mysql(
+                &sqlx::query(
+                    "SELECT CAST(SCHEMA_NAME AS CHAR) FROM information_schema.SCHEMATA ORDER BY 1",
+                )
+                .fetch_all(&mut *conn)
+                .await?,
+            )?,
+        };
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| row.into_iter().next().flatten())
+            .collect())
+    }
+
+    async fn schema_overview_impl(&mut self) -> Result<Vec<DbSchemaColumn>, sqlx::Error> {
+        let (rows, has_schema) = match self {
+            Self::Postgres(conn) => (
+                text_rows_pg(
+                    &sqlx::query(
+                        r"SELECT n.nspname::text, c.relname::text, a.attname::text,
+                            pg_catalog.format_type(a.atttypid, a.atttypmod)
+                        FROM pg_catalog.pg_attribute a
+                        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+                        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                        WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+                            AND a.attnum > 0 AND NOT a.attisdropped
+                            AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                            AND n.nspname NOT LIKE 'pg\_toast%'
+                            AND n.nspname NOT LIKE 'pg\_temp\_%'
+                        ORDER BY 1, 2, a.attnum
+                        LIMIT $1",
+                    )
+                    .bind(MAX_SCHEMA_COLUMNS as i64)
+                    .fetch_all(&mut *conn)
+                    .await?,
+                )?,
+                true,
+            ),
+            Self::MySql(conn) => (
+                text_rows_mysql(
+                    &sqlx::query(
+                        "SELECT NULL, CAST(TABLE_NAME AS CHAR), CAST(COLUMN_NAME AS CHAR),
+                            CAST(COLUMN_TYPE AS CHAR)
+                        FROM information_schema.COLUMNS
+                        WHERE TABLE_SCHEMA = DATABASE()
+                        ORDER BY TABLE_NAME, ORDINAL_POSITION
+                        LIMIT ?",
+                    )
+                    .bind(MAX_SCHEMA_COLUMNS as u64)
+                    .fetch_all(&mut *conn)
+                    .await?,
+                )?,
+                false,
+            ),
+        };
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let mut row = row.into_iter();
+                let mut next = || row.next().flatten();
+                DbSchemaColumn {
+                    schema: next().filter(|_| has_schema),
+                    table: next().unwrap_or_default(),
+                    column: next().unwrap_or_default(),
+                    data_type: next().unwrap_or_default(),
                 }
             })
             .collect())

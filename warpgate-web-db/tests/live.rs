@@ -193,6 +193,35 @@ async fn postgres() {
     let shown = conn.run("SHOW statement_timeout", 10, true).await.unwrap();
     assert_eq!(shown.rows, vec![vec![cell("30s")]]);
 
+    let databases = conn.list_databases().await.unwrap();
+    assert!(databases.iter().any(|d| d == "postgres"));
+    assert!(!databases.iter().any(|d| d.starts_with("template")));
+    conn.run("CREATE SCHEMA IF NOT EXISTS wg_s", 10, false)
+        .await
+        .unwrap();
+    conn.run("CREATE TABLE wg_s.other (k varchar(12))", 10, false)
+        .await
+        .unwrap();
+    let overview = conn.schema_overview().await.unwrap();
+    let ids: Vec<_> = overview
+        .iter()
+        .filter(|c| c.table == "wg_t")
+        .map(|c| (c.schema.as_deref(), c.column.as_str()))
+        .collect();
+    assert_eq!(ids.first(), Some(&(Some("public"), "id")));
+    assert_eq!(ids.len(), 6);
+    let other = overview.iter().find(|c| c.table == "other").unwrap();
+    assert_eq!(other.schema.as_deref(), Some("wg_s"));
+    assert_eq!(other.data_type, "character varying(12)");
+    assert!(
+        !overview
+            .iter()
+            .any(|c| c.schema.as_deref() == Some("pg_catalog"))
+    );
+    conn.run("DROP SCHEMA wg_s CASCADE", 10, false)
+        .await
+        .unwrap();
+
     conn.run("DROP VIEW wg_v", 10, false).await.unwrap();
     conn.run("DROP TABLE wg_t", 10, false).await.unwrap();
     conn.close().await;
@@ -365,6 +394,18 @@ async fn mysql() {
             .any(|t| t.name == "wg_t")
     );
     conn.run("USE shop", 10, false).await.unwrap();
+
+    let databases = conn.list_databases().await.unwrap();
+    assert!(databases.iter().any(|d| d == "shop"));
+    assert!(databases.iter().any(|d| d == "mysql"));
+    let overview = conn.schema_overview().await.unwrap();
+    let wg_t: Vec<_> = overview.iter().filter(|c| c.table == "wg_t").collect();
+    assert_eq!(wg_t.first().map(|c| c.column.as_str()), Some("id"));
+    assert!(
+        wg_t.iter()
+            .all(|c| c.schema.is_none() && !c.data_type.is_empty())
+    );
+    assert!(overview.iter().any(|c| c.table == "wg_v"));
 
     conn.run("DROP VIEW wg_v", 10, false).await.unwrap();
     conn.run("DROP TABLE wg_child", 10, false).await.unwrap();

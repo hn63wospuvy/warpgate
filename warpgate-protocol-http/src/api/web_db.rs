@@ -17,7 +17,8 @@ use warpgate_common::{Protocol, TargetOptions, UserFacingReason, UserSessionId, 
 use warpgate_common_http::auth::web_reauth_required;
 use warpgate_core::{ConfigProvider, authorize_for_target};
 use warpgate_web_db::types::{
-    DbQueryRequest, DbQueryResult, DbSessionInfo, DbTable, DbTableStructure,
+    DbQueryRequest, DbQueryResult, DbSchemaColumn, DbSessionInfo, DbSwitchDatabaseRequest, DbTable,
+    DbTableStructure,
 };
 use warpgate_web_db::{WebDbClientManager, WebDbError, WebDbSession};
 
@@ -83,6 +84,39 @@ enum WebDbTableStructureResponse {
     #[oai(status = 200)]
     Ok(Json<DbTableStructure>),
     /// No such session or table
+    #[oai(status = 404)]
+    NotFound,
+    /// The database returned an error
+    #[oai(status = 502)]
+    BadGateway(PlainText<String>),
+}
+
+#[derive(ApiResponse)]
+enum WebDbListDatabasesResponse {
+    #[oai(status = 200)]
+    Ok(Json<Vec<String>>),
+    #[oai(status = 404)]
+    NotFound,
+    /// The database returned an error
+    #[oai(status = 502)]
+    BadGateway(PlainText<String>),
+}
+
+#[derive(ApiResponse)]
+enum WebDbSwitchDatabaseResponse {
+    #[oai(status = 200)]
+    Ok(Json<DbSessionInfo>),
+    #[oai(status = 404)]
+    NotFound,
+    /// Could not connect to that database (the session keeps the current one)
+    #[oai(status = 502)]
+    BadGateway(PlainText<String>),
+}
+
+#[derive(ApiResponse)]
+enum WebDbSchemaResponse {
+    #[oai(status = 200)]
+    Ok(Json<Vec<DbSchemaColumn>>),
     #[oai(status = 404)]
     NotFound,
     /// The database returned an error
@@ -271,6 +305,90 @@ impl Api {
         .await
     }
 
+    /// The target's databases the session can switch to
+    #[oai(
+        path = "/web-db/sessions/:session_id/databases",
+        method = "get",
+        operation_id = "web_db_list_databases"
+    )]
+    async fn api_web_db_list_databases(
+        &self,
+        ctx: AuthedSession,
+        req: &Request,
+        Path(session_id): Path<UserSessionId>,
+        manager: Data<&Arc<WebDbClientManager>>,
+    ) -> poem::Result<WebDbListDatabasesResponse> {
+        let owner = web_client_session_owner(&ctx, session_id).await?;
+        proxy_or_serve(&ctx, req, owner, None::<&()>, || async {
+            let Some(session) = lookup(&ctx, &manager, session_id).await else {
+                return Ok(WebDbListDatabasesResponse::NotFound);
+            };
+            Ok(match session.list_databases().await {
+                Ok(databases) => WebDbListDatabasesResponse::Ok(Json(databases)),
+                Err(WebDbError::Closed) => WebDbListDatabasesResponse::NotFound,
+                Err(e) => WebDbListDatabasesResponse::BadGateway(PlainText(e.user_facing_reason())),
+            })
+        })
+        .await
+    }
+
+    /// Reconnects the session to another database of the same target
+    #[oai(
+        path = "/web-db/sessions/:session_id/database",
+        method = "post",
+        operation_id = "web_db_switch_database"
+    )]
+    async fn api_web_db_switch_database(
+        &self,
+        ctx: AuthedSession,
+        req: &Request,
+        Path(session_id): Path<UserSessionId>,
+        body: Json<DbSwitchDatabaseRequest>,
+        manager: Data<&Arc<WebDbClientManager>>,
+    ) -> poem::Result<WebDbSwitchDatabaseResponse> {
+        let owner = web_client_session_owner(&ctx, session_id).await?;
+        proxy_or_serve(&ctx, req, owner, Some(&body.0), || async {
+            let Some(session) = lookup(&ctx, &manager, session_id).await else {
+                return Ok(WebDbSwitchDatabaseResponse::NotFound);
+            };
+            Ok(match session.switch_database(&body.database).await {
+                Ok(info) => WebDbSwitchDatabaseResponse::Ok(Json(info)),
+                Err(WebDbError::Closed) => WebDbSwitchDatabaseResponse::NotFound,
+                Err(e) => {
+                    WebDbSwitchDatabaseResponse::BadGateway(PlainText(e.user_facing_reason()))
+                }
+            })
+        })
+        .await
+    }
+
+    /// Every column of every table, for the AI query assistant
+    #[oai(
+        path = "/web-db/sessions/:session_id/schema",
+        method = "get",
+        operation_id = "web_db_schema"
+    )]
+    async fn api_web_db_schema(
+        &self,
+        ctx: AuthedSession,
+        req: &Request,
+        Path(session_id): Path<UserSessionId>,
+        manager: Data<&Arc<WebDbClientManager>>,
+    ) -> poem::Result<WebDbSchemaResponse> {
+        let owner = web_client_session_owner(&ctx, session_id).await?;
+        proxy_or_serve(&ctx, req, owner, None::<&()>, || async {
+            let Some(session) = lookup(&ctx, &manager, session_id).await else {
+                return Ok(WebDbSchemaResponse::NotFound);
+            };
+            Ok(match session.schema_overview().await {
+                Ok(columns) => WebDbSchemaResponse::Ok(Json(columns)),
+                Err(WebDbError::Closed) => WebDbSchemaResponse::NotFound,
+                Err(e) => WebDbSchemaResponse::BadGateway(PlainText(e.user_facing_reason())),
+            })
+        })
+        .await
+    }
+
     #[oai(
         path = "/web-db/sessions/:session_id/tables/structure",
         method = "get",
@@ -385,6 +503,39 @@ impl ReparseForwardedResponse for WebDbQueryResponse {
         match response.status() {
             StatusCode::OK => Ok(Self::Ok(Json(parse_forwarded_body(response).await?))),
             StatusCode::NOT_FOUND => Ok(Self::NotFound),
+            _ => Err(forwarded_error(response).await),
+        }
+    }
+}
+
+impl ReparseForwardedResponse for WebDbListDatabasesResponse {
+    async fn reparse_forwarded_response(response: Response) -> poem::Result<Self> {
+        match response.status() {
+            StatusCode::OK => Ok(Self::Ok(Json(parse_forwarded_body(response).await?))),
+            StatusCode::NOT_FOUND => Ok(Self::NotFound),
+            StatusCode::BAD_GATEWAY => Ok(Self::BadGateway(bad_gateway_text(response).await?)),
+            _ => Err(forwarded_error(response).await),
+        }
+    }
+}
+
+impl ReparseForwardedResponse for WebDbSwitchDatabaseResponse {
+    async fn reparse_forwarded_response(response: Response) -> poem::Result<Self> {
+        match response.status() {
+            StatusCode::OK => Ok(Self::Ok(Json(parse_forwarded_body(response).await?))),
+            StatusCode::NOT_FOUND => Ok(Self::NotFound),
+            StatusCode::BAD_GATEWAY => Ok(Self::BadGateway(bad_gateway_text(response).await?)),
+            _ => Err(forwarded_error(response).await),
+        }
+    }
+}
+
+impl ReparseForwardedResponse for WebDbSchemaResponse {
+    async fn reparse_forwarded_response(response: Response) -> poem::Result<Self> {
+        match response.status() {
+            StatusCode::OK => Ok(Self::Ok(Json(parse_forwarded_body(response).await?))),
+            StatusCode::NOT_FOUND => Ok(Self::NotFound),
+            StatusCode::BAD_GATEWAY => Ok(Self::BadGateway(bad_gateway_text(response).await?)),
             _ => Err(forwarded_error(response).await),
         }
     }

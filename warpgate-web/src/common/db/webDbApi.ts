@@ -5,6 +5,7 @@ import { apiErrorRedirectMiddleware } from 'common/apiErrorRedirect'
 import type {
     DbQueryRequest,
     DbQueryResult,
+    DbSchemaColumn,
     DbSessionInfo,
     DbTable,
     DbTableStructure,
@@ -103,4 +104,19 @@ export function runWebDbQuery(
     body: DbQueryRequest,
 ): Promise<DbQueryResult> {
     return request('POST', `${sessionPath(sessionId)}/query`, body)
+}
+
+export function listWebDbDatabases(sessionId: string): Promise<string[]> {
+    return request('GET', `${sessionPath(sessionId)}/databases`)
+}
+
+export function switchWebDbDatabase(
+    sessionId: string,
+    database: string,
+): Promise<DbSessionInfo> {
+    return request('POST', `${sessionPath(sessionId)}/database`, { database })
+}
+
+export function getWebDbSchema(sessionId: string): Promise<DbSchemaColumn[]> {
+    return request('GET', `${sessionPath(sessionId)}/schema`)
 }

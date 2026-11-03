@@ -1,4 +1,4 @@
-//! The web SSH terminal's AI assistant.
+//! The AI assistants of the web SSH terminal and the database console.
 
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -16,12 +16,16 @@ use warpgate_admin::api::cluster_proxy::{
     ReparseForwardedResponse, forwarded_error, parse_forwarded_body, proxy_or_serve,
 };
 use warpgate_ai::redact::redact;
+use warpgate_ai::sql::AiSqlEngine;
 use warpgate_ai::{
-    AiAssistRequest, AiAssistResponse, AiClient, AiErrorBody, PromptOptions, ProviderEndpoint,
-    RateLimiter,
+    AiAssistRequest, AiAssistResponse, AiClient, AiErrorBody, AiSqlRequest, AiSqlResponse,
+    PromptOptions, ProviderEndpoint, RateLimiter,
 };
-use warpgate_common::{UserFacingReason, UserSessionId};
+use warpgate_common::{Secret, UserFacingReason, UserSessionId};
 use warpgate_db_entities::AiProvider;
+use warpgate_web_db::WebDbClientManager;
+use warpgate_web_db::classify::{Dialect, analyze};
+use warpgate_web_db::types::DbKind;
 use warpgate_web_ssh::WebSshClientManager;
 
 use crate::api::auth_scheme::AuthedSession;
@@ -73,6 +77,36 @@ pub enum AiAssistApiResponse {
     /// The provider failed or its reply could not be used
     #[oai(status = 502)]
     BadGateway(Json<AiErrorBody>),
+}
+
+#[derive(ApiResponse)]
+pub enum AiSqlApiResponse {
+    #[oai(status = 200)]
+    Ok(Json<AiSqlResponse>),
+    /// AI is disabled, or the provider/model is not allowed
+    #[oai(status = 403)]
+    Forbidden(Json<AiErrorBody>),
+    /// The session is not the caller's (or not of that engine)
+    #[oai(status = 404)]
+    NotFound(Json<AiErrorBody>),
+    #[oai(status = 429)]
+    TooManyRequests(Json<AiErrorBody>),
+    /// The provider failed or its reply could not be used
+    #[oai(status = 502)]
+    BadGateway(Json<AiErrorBody>),
+}
+
+impl ReparseForwardedResponse for AiSqlApiResponse {
+    async fn reparse_forwarded_response(response: Response) -> poem::Result<Self> {
+        Ok(match response.status().as_u16() {
+            200 => Self::Ok(Json(parse_forwarded_body(response).await?)),
+            403 => Self::Forbidden(Json(parse_forwarded_body(response).await?)),
+            404 => Self::NotFound(Json(parse_forwarded_body(response).await?)),
+            429 => Self::TooManyRequests(Json(parse_forwarded_body(response).await?)),
+            502 => Self::BadGateway(Json(parse_forwarded_body(response).await?)),
+            _ => return Err(forwarded_error(response).await),
+        })
+    }
 }
 
 impl AiAssistApiResponse {
@@ -133,6 +167,79 @@ fn describe_commands(response: &AiAssistResponse) -> String {
         .join("; ")
 }
 
+/// Why an AI request was turned down before reaching the provider
+enum Refusal {
+    Forbidden(&'static str),
+    NotFound,
+    TooManyRequests,
+    BadGateway(&'static str),
+}
+
+impl From<Refusal> for AiAssistApiResponse {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Forbidden(message) => Self::forbidden(message),
+            Refusal::NotFound => Self::not_found(),
+            Refusal::TooManyRequests => Self::TooManyRequests(Json(AiErrorBody::new(TOO_MANY))),
+            Refusal::BadGateway(message) => Self::BadGateway(Json(AiErrorBody::new(message))),
+        }
+    }
+}
+
+impl From<Refusal> for AiSqlApiResponse {
+    fn from(refusal: Refusal) -> Self {
+        let body = |message: &str| Json(AiErrorBody::new(message));
+        match refusal {
+            Refusal::Forbidden(message) => Self::Forbidden(body(message)),
+            Refusal::NotFound => Self::NotFound(body("Session not found")),
+            Refusal::TooManyRequests => Self::TooManyRequests(body(TOO_MANY)),
+            Refusal::BadGateway(message) => Self::BadGateway(body(message)),
+        }
+    }
+}
+
+const TOO_MANY: &str = "Too many AI requests, try again in a minute";
+
+/// Applies the caller's rate limit, then finds the enabled provider offering
+/// `model` and reads its API key
+async fn usable_provider(
+    ctx: &AuthedSession,
+    user_id: Uuid,
+    provider_id: Uuid,
+    model: &str,
+    session_id: UserSessionId,
+) -> poem::Result<Result<(AiProvider::Model, Secret<String>), Refusal>> {
+    if !RATE_LIMITER.check(user_id) {
+        return Ok(Err(Refusal::TooManyRequests));
+    }
+    let provider = AiProvider::Entity::find_by_id(provider_id)
+        .one(&ctx.services().db)
+        .await
+        .map_err(warpgate_common::WarpgateError::from)?
+        .filter(|p| p.enabled && p.allowed_models().iter().any(|m| m == model));
+    let Some(provider) = provider else {
+        return Ok(Err(Refusal::Forbidden("This model is not available")));
+    };
+    match provider
+        .api_key
+        .resolve(&*ctx.services().secret_backends)
+        .await
+    {
+        Ok(key) => Ok(Ok((provider, key))),
+        Err(error) => {
+            warn!(
+                session = %session_id,
+                provider = %provider.name,
+                error = %error.user_facing_reason(),
+                "Could not read the AI provider's API key"
+            );
+            Ok(Err(Refusal::BadGateway(
+                "The AI provider is not configured correctly",
+            )))
+        }
+    }
+}
+
 async fn serve_assist(
     ctx: &AuthedSession,
     manager: &WebSshClientManager,
@@ -153,43 +260,20 @@ async fn serve_assist(
     else {
         return Ok(AiAssistApiResponse::not_found());
     };
-    if !RATE_LIMITER.check(user.user_id()) {
-        return Ok(AiAssistApiResponse::TooManyRequests(Json(
-            AiErrorBody::new("Too many AI requests, try again in a minute"),
-        )));
-    }
-
-    let provider = AiProvider::Entity::find_by_id(body.provider_id)
-        .one(&ctx.services().db)
-        .await
-        .map_err(warpgate_common::WarpgateError::from)?
-        .filter(|p| p.enabled && p.allowed_models().contains(&body.model));
-    let Some(provider) = provider else {
-        return Ok(AiAssistApiResponse::forbidden(
-            "This model is not available",
-        ));
+    let (provider, api_key) = match usable_provider(
+        ctx,
+        user.user_id(),
+        body.provider_id,
+        &body.model,
+        session.id(),
+    )
+    .await?
+    {
+        Ok(usable) => usable,
+        Err(refusal) => return Ok(refusal.into()),
     };
 
     let goal = redact(&truncate(body.goal.trim(), MAX_LOGGED_GOAL_CHARS));
-    let api_key = match provider
-        .api_key
-        .resolve(&*ctx.services().secret_backends)
-        .await
-    {
-        Ok(key) => key,
-        Err(error) => {
-            warn!(
-                session = %session.id(),
-                provider = %provider.name,
-                error = %error.user_facing_reason(),
-                "Could not read the AI provider's API key"
-            );
-            return Ok(AiAssistApiResponse::BadGateway(Json(AiErrorBody::new(
-                "The AI provider is not configured correctly",
-            ))));
-        }
-    };
-
     let result = match AiClient::shared() {
         Ok(client) => {
             warpgate_ai::assist(
@@ -248,6 +332,145 @@ async fn serve_assist(
     }
 }
 
+/// Whose live session an AI query request runs under
+struct SqlRequestSession {
+    id: UserSessionId,
+    username: String,
+    target_name: String,
+}
+
+/// The caller's web database session for a remote engine; for SQLite (a file
+/// opened from the files panel), their web SSH session
+async fn sql_request_session(
+    ctx: &AuthedSession,
+    ssh: &WebSshClientManager,
+    db: &WebDbClientManager,
+    body: &AiSqlRequest,
+) -> Option<SqlRequestSession> {
+    let user = ctx.auth.as_full_user()?;
+    let id = UserSessionId(body.session_id);
+    if body.engine == AiSqlEngine::Sqlite {
+        let session = ssh.lookup_user_session(id, &user).await?;
+        return Some(SqlRequestSession {
+            id,
+            username: session.username().to_owned(),
+            target_name: session.target_name().to_owned(),
+        });
+    }
+    let session = db.lookup_user_session(id, &user).await?;
+    let engine = match session.kind() {
+        DbKind::MySql => AiSqlEngine::MySql,
+        DbKind::Postgres => AiSqlEngine::Postgres,
+    };
+    (engine == body.engine).then(|| SqlRequestSession {
+        id,
+        username: session.username().to_owned(),
+        target_name: session.target_name().to_owned(),
+    })
+}
+
+/// Warpgate's read-only classification of a proposed statement (SQLite is
+/// close enough to the Postgres lexer for this)
+fn classify_read_only(engine: AiSqlEngine, sql: &str) -> bool {
+    let dialect = match engine {
+        AiSqlEngine::MySql => Dialect::MySql,
+        AiSqlEngine::Postgres | AiSqlEngine::Sqlite => Dialect::Postgres,
+    };
+    analyze(sql, dialect).is_ok_and(|a| a.statement_count == 1 && a.read_only)
+}
+
+async fn serve_sql(
+    ctx: &AuthedSession,
+    ssh: &WebSshClientManager,
+    db: &WebDbClientManager,
+    body: &AiSqlRequest,
+) -> poem::Result<AiSqlApiResponse> {
+    let Some(user) = ctx.auth.as_full_user() else {
+        return Ok(Refusal::NotFound.into());
+    };
+    let parameters = ctx.parameters().await?;
+    if !parameters.ai_enabled {
+        return Ok(Refusal::Forbidden("The AI assistant is disabled").into());
+    }
+    let Some(session) = sql_request_session(ctx, ssh, db, body).await else {
+        return Ok(Refusal::NotFound.into());
+    };
+    let (provider, api_key) = match usable_provider(
+        ctx,
+        user.user_id(),
+        body.provider_id,
+        &body.model,
+        session.id,
+    )
+    .await?
+    {
+        Ok(usable) => usable,
+        Err(refusal) => return Ok(refusal.into()),
+    };
+
+    let question = redact(&truncate(body.question.trim(), MAX_LOGGED_GOAL_CHARS));
+    let engine = body.engine;
+    let result = match AiClient::shared() {
+        Ok(client) => {
+            warpgate_ai::suggest_sql(
+                client,
+                ProviderEndpoint {
+                    protocol: provider.protocol,
+                    base_url: &provider.base_url,
+                    api_key: api_key.expose_secret(),
+                },
+                body,
+                PromptOptions {
+                    send_terminal_output: parameters.ai_send_terminal_output,
+                },
+                |sql| classify_read_only(engine, sql),
+            )
+            .await
+        }
+        Err(error) => Err(error),
+    };
+
+    match result {
+        Ok(response) => {
+            let sql = response.sql.as_deref().map_or_else(String::new, |sql| {
+                redact(&truncate(sql, MAX_LOGGED_COMMAND_CHARS))
+            });
+            info!(
+                session = %session.id,
+                session_username = %session.username,
+                user = %session.username,
+                target = %session.target_name,
+                provider = %provider.name,
+                model = %body.model,
+                engine = ?engine,
+                %question,
+                %sql,
+                read_only = response.read_only,
+                input_tokens = response.usage.as_ref().and_then(|u| u.input_tokens),
+                output_tokens = response.usage.as_ref().and_then(|u| u.output_tokens),
+                "AI query assistant answered"
+            );
+            Ok(AiSqlApiResponse::Ok(Json(response)))
+        }
+        Err(error) => {
+            warn!(
+                session = %session.id,
+                session_username = %session.username,
+                user = %session.username,
+                target = %session.target_name,
+                provider = %provider.name,
+                model = %body.model,
+                %question,
+                %error,
+                "AI query assistant request failed"
+            );
+            Ok(AiSqlApiResponse::BadGateway(Json(AiErrorBody::new(
+                error.to_string(),
+            ))))
+        }
+    }
+}
+
 #[OpenApi]
 impl Api {
     /// What the AI assistant offers the current user
@@ -279,6 +502,26 @@ impl Api {
             send_terminal_output: enabled && parameters.ai_send_terminal_output,
             models,
         })))
+    }
+
+    /// Asks the AI for one SQL statement answering the user's question in the
+    /// database console
+    #[oai(path = "/ai/sql", method = "post", operation_id = "ai_sql")]
+    async fn api_sql(
+        &self,
+        ctx: AuthedSession,
+        req: &Request,
+        body: Json<AiSqlRequest>,
+        ssh: Data<&Arc<WebSshClientManager>>,
+        db: Data<&Arc<WebDbClientManager>>,
+    ) -> poem::Result<AiSqlApiResponse> {
+        let body = &body.0;
+        let (ssh, db): (&WebSshClientManager, &WebDbClientManager) = (ssh.0, db.0);
+        let owner = web_client_session_owner(&ctx, UserSessionId(body.session_id)).await?;
+        proxy_or_serve(&ctx, req, owner, Some(&AsJson(body)), || {
+            serve_sql(&ctx, ssh, db, body)
+        })
+        .await
     }
 
     /// Asks the AI for commands towards the user's goal in their web SSH session
@@ -352,5 +595,48 @@ mod tests {
         assert_eq!(json["mode"], "auto");
         let back = AiAssistRequest::parse_from_json(Some(json)).unwrap();
         assert_eq!(back, request);
+    }
+
+    #[test]
+    fn sql_requests_serialize_for_forwarding() {
+        let request = AiSqlRequest::parse_from_json(Some(serde_json::json!({
+            "provider_id": Uuid::nil(),
+            "model": "m",
+            "session_id": Uuid::nil(),
+            "engine": "postgres",
+            "question": "q",
+            "history": [
+                {"kind": "user", "text": "hi"},
+                {"kind": "assistant", "text": "ok", "sql": "SELECT 1"},
+                {"kind": "run", "sql": "SELECT 1", "status": "rows", "row_count": 1, "columns": ["?column?"]},
+            ],
+            "schema": "public.t(id integer)",
+        })))
+        .unwrap();
+        let json = serde_json::to_value(AsJson(&request)).unwrap();
+        assert_eq!(json["engine"], "postgres");
+        assert_eq!(json["history"][2]["kind"], "run");
+        assert_eq!(json["history"][2]["status"], "rows");
+        let back = AiSqlRequest::parse_from_json(Some(json)).unwrap();
+        assert_eq!(back, request);
+    }
+
+    #[test]
+    fn proposed_sql_is_classified_by_warpgate() {
+        assert!(classify_read_only(
+            AiSqlEngine::Postgres,
+            "SELECT * FROM t LIMIT 5"
+        ));
+        assert!(classify_read_only(
+            AiSqlEngine::Sqlite,
+            "select count(*) from \"t\""
+        ));
+        assert!(classify_read_only(AiSqlEngine::MySql, "SHOW TABLES"));
+        assert!(!classify_read_only(AiSqlEngine::Postgres, "DELETE FROM t"));
+        assert!(!classify_read_only(
+            AiSqlEngine::MySql,
+            "SELECT 1; DROP TABLE t"
+        ));
+        assert!(!classify_read_only(AiSqlEngine::Postgres, ""));
     }
 }

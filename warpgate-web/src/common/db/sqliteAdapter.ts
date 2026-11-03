@@ -8,6 +8,7 @@ import {
     type DbAdapter,
     type DbColumn,
     type DbQueryResult,
+    type DbSchemaColumn,
     type DbTable,
     errorResult,
 } from './types'
@@ -224,9 +225,38 @@ function runQuery(db: Database, sql: string): DbQueryResult {
     }
 }
 
+function schemaOverview(db: Database): DbSchemaColumn[] {
+    const out: DbSchemaColumn[] = []
+    const tables =
+        db.exec(
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )[0]?.values ?? []
+    for (const [name] of tables) {
+        const table = String(name)
+        const q = quoteIdent('Sqlite', table)
+        // cid, name, type, …
+        for (const [, column, type] of db.exec(`PRAGMA table_info(${q})`)[0]
+            ?.values ?? []) {
+            out.push({
+                schema: null,
+                table,
+                column: String(column),
+                data_type: String(type ?? '') || 'any',
+            })
+        }
+    }
+    return out
+}
+
+export interface SqliteAdapterOptions {
+    /** The web SSH session the file came from, for the AI query assistant */
+    aiSessionId?: string
+}
+
 export async function createSqliteAdapter(
     name: string,
     bytes: Uint8Array,
+    options: SqliteAdapterOptions = {},
 ): Promise<DbAdapter> {
     const db = await openDatabase(bytes)
     const version = String(scalar(db, 'SELECT sqlite_version()') ?? '')
@@ -248,6 +278,13 @@ export async function createSqliteAdapter(
             local: true,
             historyKey: `warpgate:dbHistory:sqlite:${name}`,
         },
+        ai: options.aiSessionId
+            ? {
+                  sessionId: options.aiSessionId,
+                  engine: 'sqlite',
+                  serverVersion: version || null,
+              }
+            : undefined,
         async listTables() {
             ensureOpen()
             return listTables(db)
@@ -259,6 +296,10 @@ export async function createSqliteAdapter(
                 schema: null,
                 columns: tableColumns(db, table),
             }
+        },
+        async schemaOverview() {
+            ensureOpen()
+            return schemaOverview(db)
         },
         async query(sql) {
             ensureOpen()

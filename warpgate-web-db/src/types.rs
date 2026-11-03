@@ -41,6 +41,21 @@ pub struct DbTable {
     pub row_estimate: Option<i64>,
 }
 
+/// One column of a schema overview
+#[derive(Debug, Clone, Object)]
+pub struct DbSchemaColumn {
+    pub schema: Option<String>,
+    pub table: String,
+    pub column: String,
+    pub data_type: String,
+}
+
+#[derive(Debug, Clone, Object, Serialize, Deserialize)]
+pub struct DbSwitchDatabaseRequest {
+    #[oai(validator(min_length = 1, max_length = 512))]
+    pub database: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Enum)]
 pub enum DbColumnKey {
     #[oai(rename = "PK")]

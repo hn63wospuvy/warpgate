@@ -1,6 +1,7 @@
 <script lang="ts">
     import {
         ArrowLeft,
+        ChevronRight,
         CircleCheck,
         Code,
         Copy,
@@ -13,6 +14,7 @@
         Play,
         Power,
         Search,
+        Sparkles,
         Table,
         TriangleAlert,
         X,
@@ -20,7 +22,10 @@
     import ThemeToggle from 'common/shell/ThemeToggle.svelte'
     import Toaster from 'common/ui/Toaster.svelte'
     import { showToast } from 'common/ui/toast'
+    import { type AiAvailability, getAiModels } from 'gateway/lib/ai'
     import { onMount } from 'svelte'
+    import AiQueryPanel from './AiQueryPanel.svelte'
+    import CellDialog from './CellDialog.svelte'
     import {
         formatCompact,
         isNumericType,
@@ -33,6 +38,7 @@
     import {
         type DbAdapter,
         type DbQueryResult,
+        type DbSchemaColumn,
         type DbTable,
         type DbTableStructure,
         errorResult,
@@ -46,21 +52,38 @@
 
     const { adapter, onClose }: Props = $props()
     // svelte-ignore state_referenced_locally
-    const info = adapter.info
+    let info = $state(adapter.info)
+    // svelte-ignore state_referenced_locally
+    const { engine, local, historyKey } = adapter.info
 
     const ENGINE_HUES = { MySql: 60, Postgres: 295, Sqlite: 200 }
-    const tileStyle = `color: oklch(var(--wg-kind-fg-l) 0.12 ${ENGINE_HUES[info.engine]}); background: oklch(var(--wg-kind-bg-l) var(--wg-kind-bg-c) ${ENGINE_HUES[info.engine]});`
-    const backLabel = info.local ? 'Close viewer' : 'Back to targets'
-    const closeLabel = info.local ? 'Close' : 'Disconnect'
+    const tileStyle = `color: oklch(var(--wg-kind-fg-l) 0.12 ${ENGINE_HUES[engine]}); background: oklch(var(--wg-kind-bg-l) var(--wg-kind-bg-c) ${ENGINE_HUES[engine]});`
+    const backLabel = local ? 'Close viewer' : 'Back to targets'
+    const closeLabel = local ? 'Close' : 'Disconnect'
     const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘↵' : 'Ctrl↵'
 
     let tab = $state<'tables' | 'query'>('query')
+    /** The editor box: the SQL editor or the AI query assistant */
+    let mode = $state<'sql' | 'ai'>('sql')
+    let aiAvailability = $state<AiAvailability | null>(null)
+    const aiReady = $derived(
+        !!adapter.ai &&
+            !!aiAvailability?.enabled &&
+            aiAvailability.models.length > 0,
+    )
+
+    let databases = $state<string[] | null>(null)
+    let switching = $state(false)
+    /** Schema groups the user opened or closed (default: see `isOpen`) */
+    let schemaOpen = $state<Record<string, boolean>>({})
+
+    let cell = $state<{ row: number; column: number | null } | null>(null)
     let tables = $state<DbTable[] | null>(null)
     let tablesError = $state<string | null>(null)
     let filter = $state('')
     let selected = $state<DbTable | null>(null)
 
-    let sql = $state(loadHistory(info.historyKey)[0] ?? '')
+    let sql = $state(loadHistory(historyKey)[0] ?? '')
     let running = $state(false)
     let result = $state<DbQueryResult | null>(null)
     let resultName = $state('query')
@@ -72,7 +95,7 @@
     let structureError = $state<string | null>(null)
     let structureLoading = $state(false)
 
-    let history = $state(loadHistory(info.historyKey))
+    let history = $state(loadHistory(historyKey))
     let historyOpen = $state(false)
     let closing = $state(false)
     let editor: HTMLTextAreaElement | undefined = $state()
@@ -83,6 +106,57 @@
             t => !q || t.name.toLowerCase().includes(q),
         )
     })
+
+    const grouped = $derived((tables ?? []).some(t => t.schema))
+
+    /** Tables by schema, the current schema first */
+    const schemaGroups = $derived.by(() => {
+        const groups = new Map<string, DbTable[]>()
+        for (const t of filteredTables) {
+            const key = t.schema ?? ''
+            let list = groups.get(key)
+            if (!list) {
+                list = []
+                groups.set(key, list)
+            }
+            list.push(t)
+        }
+        return [...groups]
+            .map(([schema, list]) => ({ schema, tables: list }))
+            .sort((a, b) =>
+                a.schema === info.schema
+                    ? -1
+                    : b.schema === info.schema
+                      ? 1
+                      : a.schema.localeCompare(b.schema),
+            )
+    })
+
+    const schemaCount = $derived(
+        new Set((tables ?? []).map(t => t.schema ?? '')).size,
+    )
+
+    function isOpen(schema: string): boolean {
+        if (filter.trim()) {
+            return true
+        }
+        const explicit = schemaOpen[schema]
+        if (explicit !== undefined) {
+            return explicit
+        }
+        // A few schemas: all open. Many: only the current one (or the first)
+        if (schemaGroups.length <= 3) {
+            return true
+        }
+        const current = schemaGroups.some(g => g.schema === info.schema)
+            ? info.schema
+            : schemaGroups[0]?.schema
+        return schema === current
+    }
+
+    function toggleSchema(schema: string) {
+        schemaOpen[schema] = !isOpen(schema)
+    }
 
     const statusText = $derived.by(() => {
         if (view === 'structure') {
@@ -153,14 +227,32 @@
         }
     }
 
+    /** Waits for the outcome of a statement the AI tab asked to run */
+    let runListener: {
+        sql: string
+        done: (r: DbQueryResult | null) => void
+    } | null = null
+
+    function settleListener(text: string | null, r: DbQueryResult | null) {
+        if (runListener && (text === null || runListener.sql === text)) {
+            runListener.done(r)
+            runListener = null
+        }
+    }
+
     async function run(confirm = false) {
         const text = (confirm && confirmSql ? confirmSql : sql).trim()
         if (!text || running) {
             return
         }
+        if (runListener && runListener.sql !== text) {
+            // another statement replaced the one the AI tab is waiting for
+            settleListener(null, null)
+        }
         running = true
         confirmSql = null
         historyOpen = false
+        cell = null
         try {
             const r = await adapter.query(text, { confirm })
             if (r.kind === 'needs_confirmation') {
@@ -169,32 +261,170 @@
                 return
             }
             result = r
+            settleListener(text, r)
             view = 'results'
-            history = pushHistory(info.historyKey, text)
+            history = pushHistory(historyKey, text)
             resultName =
                 selected &&
-                text ===
-                    previewQuery(info.engine, selected.name, selected.schema)
+                text === previewQuery(engine, selected.name, selected.schema)
                     ? selected.name
                     : 'query'
             if (r.kind === 'ok') {
                 // DDL may have added or dropped tables
+                schemaCache = null
                 void loadTables()
             }
         } catch (e) {
             result = errorResult(messageOf(e))
+            settleListener(text, result)
             view = 'results'
         } finally {
             running = false
         }
     }
 
+    function cancelConfirm() {
+        confirmSql = null
+        settleListener(null, null)
+    }
+
+    /** Runs a statement for the AI tab and resolves with its outcome */
+    function runFromAi(text: string): Promise<DbQueryResult | null> {
+        if (running) {
+            return Promise.resolve(null)
+        }
+        settleListener(null, null)
+        return new Promise(resolve => {
+            runListener = { sql: text.trim(), done: resolve }
+            sql = text
+            confirmSql = null
+            void run()
+        })
+    }
+
+    function editFromAi(text: string) {
+        sql = text
+        confirmSql = null
+        mode = 'sql'
+        tab = 'query'
+        setTimeout(() => editor?.focus())
+    }
+
+    let schemaCache: Promise<string> | null = null
+
+    /** `schema.table(column type, …)` lines for the AI, the current schema first */
+    function schemaListing(columns: DbSchemaColumn[]): string {
+        const tablesByName = new Map<string, string[]>()
+        for (const c of columns) {
+            const name =
+                c.schema && engine === 'Postgres'
+                    ? `${c.schema}.${c.table}`
+                    : c.table
+            let list = tablesByName.get(name)
+            if (!list) {
+                list = []
+                tablesByName.set(name, list)
+            }
+            list.push(`${c.column} ${c.data_type}`)
+        }
+        const current = info.schema ? `${info.schema}.` : null
+        return [...tablesByName]
+            .sort(([a], [b]) => {
+                const ac = current !== null && a.startsWith(current)
+                const bc = current !== null && b.startsWith(current)
+                return ac === bc ? 0 : ac ? -1 : 1
+            })
+            .map(([name, cols]) => `${name}(${cols.join(', ')})`)
+            .join('\n')
+    }
+
+    function schemaText(): Promise<string> {
+        schemaCache ??= adapter
+            .schemaOverview()
+            .then(schemaListing)
+            .catch(e => {
+                schemaCache = null
+                throw e
+            })
+        return schemaCache
+    }
+
+    async function loadDatabases() {
+        if (!adapter.listDatabases) {
+            return
+        }
+        try {
+            const list = await adapter.listDatabases()
+            databases = list.includes(info.database)
+                ? list
+                : [info.database, ...list]
+        } catch {
+            databases = null
+        }
+    }
+
+    async function switchDatabase(name: string) {
+        if (!adapter.switchDatabase || name === info.database || switching) {
+            return
+        }
+        switching = true
+        try {
+            await adapter.switchDatabase(name)
+            info = adapter.info
+            selected = null
+            structure = null
+            structureError = null
+            tables = null
+            result = null
+            cell = null
+            schemaOpen = {}
+            schemaCache = null
+            filter = ''
+            await loadTables()
+            showToast(`Switched to ${name}`)
+        } catch (e) {
+            showToast(`Couldn't switch to ${name}: ${messageOf(e)}`)
+        } finally {
+            switching = false
+        }
+    }
+
+    function onGridKey(e: KeyboardEvent) {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            showCell(e.target)
+        }
+    }
+
+    function openCell(e: MouseEvent) {
+        if (window.getSelection()?.toString()) {
+            // the user is selecting text, not opening a value
+            return
+        }
+        showCell(e.target)
+    }
+
+    function showCell(target: EventTarget | null) {
+        const td = (target as Element | null)?.closest?.('td')
+        const tr = td?.closest('tr')
+        if (!td || !tr || result?.kind !== 'rows') {
+            return
+        }
+        const row = Number(tr.dataset.row)
+        const column =
+            td.dataset.col === undefined ? null : Number(td.dataset.col)
+        if (Number.isInteger(row)) {
+            cell = { row, column }
+        }
+    }
+
     function openTable(table: DbTable) {
         selected = table
         structure = null
-        sql = previewQuery(info.engine, table.name, table.schema)
+        sql = previewQuery(engine, table.name, table.schema)
         confirmSql = null
         tab = 'query'
+        mode = 'sql'
         void loadStructure(table)
         void run()
     }
@@ -269,10 +499,16 @@
         void loadTables().then(() => {
             // A local file is cheap to query: show its first table right away
             const first = tables?.find(t => t.kind === 'table')
-            if (info.local && first && !sql) {
+            if (local && first && !sql) {
                 openTable(first)
             }
         })
+        void loadDatabases()
+        if (adapter.ai) {
+            getAiModels()
+                .then(a => (aiAvailability = a))
+                .catch(() => (aiAvailability = null))
+        }
         editor?.focus()
     })
 </script>
@@ -344,12 +580,29 @@
         <button
             type="button"
             role="tab"
-            aria-selected={tab === 'query'}
-            class:active={tab === 'query'}
-            onclick={() => (tab = 'query')}
+            aria-selected={tab === 'query' && mode === 'sql'}
+            class:active={tab === 'query' && mode === 'sql'}
+            onclick={() => {
+                tab = 'query'
+                mode = 'sql'
+            }}
         >
             <Code size={15} />Query
         </button>
+        {#if aiReady}
+            <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'query' && mode === 'ai'}
+                class:active={tab === 'query' && mode === 'ai'}
+                onclick={() => {
+                    tab = 'query'
+                    mode = 'ai'
+                }}
+            >
+                <Sparkles size={15} />AI query
+            </button>
+        {/if}
     </div>
 
     <div class="db-body">
@@ -357,15 +610,40 @@
             <div class="aside-top">
                 <div class="db-name-row">
                     <Database size={15} />
-                    <span class="db-name">{info.database}</span>
-                    {#if info.schema}
+                    {#if databases && databases.length > 1}
+                        <select
+                            class="db-select"
+                            value={info.database}
+                            disabled={switching}
+                            onchange={e => {
+                                const target = e.currentTarget
+                                const name = target.value
+                                // stays on the current one until the switch succeeds
+                                target.value = info.database
+                                void switchDatabase(name)
+                            }}
+                            aria-label="Database"
+                            title="Switch database"
+                        >
+                            {#each databases as name (name)}
+                                <option value={name}>{name}</option>
+                            {/each}
+                        </select>
+                    {:else}
+                        <span class="db-name">{info.database}</span>
+                    {/if}
+                    {#if switching}
+                        <LoaderCircle size={14} class="spin" />
+                    {:else if info.schema && !grouped}
                         <span class="db-schema">{info.schema}</span>
                     {/if}
                     <span class="spacer"></span>
                     {#if tables}
                         <span class="table-count"
                             >{tables.length}
-                            {tables.length === 1 ? 'table' : 'tables'}</span
+                            {tables.length === 1 ? 'table' : 'tables'}{grouped
+                                ? ` · ${schemaCount} ${schemaCount === 1 ? 'schema' : 'schemas'}`
+                                : ''}</span
                         >
                     {/if}
                 </div>
@@ -390,31 +668,39 @@
                     </button>
                 {:else if !tables}
                     <div class="aside-note">Loading tables…</div>
-                {:else}
-                    {#each filteredTables as t (`${t.schema ?? ''}.${t.name}`)}
+                {:else if !filteredTables.length}
+                    <div class="aside-note">
+                        {tables.length ? 'No tables match.' : 'No tables.'}
+                    </div>
+                {:else if grouped}
+                    {#each schemaGroups as group (group.schema)}
+                        {@const open = isOpen(group.schema)}
                         <button
                             type="button"
-                            class="table-row"
-                            class:active={selected === t}
-                            onclick={() => openTable(t)}
-                            title={t.schema ? `${t.schema}.${t.name}` : t.name}
+                            class="schema-row"
+                            class:open
+                            aria-expanded={open}
+                            onclick={() => toggleSchema(group.schema)}
+                            title={`Schema ${group.schema}`}
                         >
-                            {#if t.kind === 'view'}
-                                <Eye size={14} />
-                            {:else}
-                                <Table size={14} />
+                            <ChevronRight size={14} class="chev" />
+                            <span class="schema-name">{group.schema}</span>
+                            {#if group.schema === info.schema}
+                                <span class="schema-current">current</span>
                             {/if}
-                            <span class="table-name">{t.name}</span>
-                            {#if t.row_estimate !== null}
-                                <span class="table-total"
-                                    >{formatCompact(t.row_estimate)}</span
-                                >
-                            {/if}
+                            <span class="schema-count"
+                                >{group.tables.length}</span
+                            >
                         </button>
-                    {:else}
-                        <div class="aside-note">
-                            {tables.length ? 'No tables match.' : 'No tables.'}
-                        </div>
+                        {#if open}
+                            {#each group.tables as t (`${t.schema ?? ''}.${t.name}`)}
+                                {@render tableRow(t, true)}
+                            {/each}
+                        {/if}
+                    {/each}
+                {:else}
+                    {#each filteredTables as t (`${t.schema ?? ''}.${t.name}`)}
+                        {@render tableRow(t, false)}
                     {/each}
                 {/if}
             </div>
@@ -423,9 +709,34 @@
         <main class="db-main" class:mobile-hidden={tab !== 'query'}>
             <div class="editor-box">
                 <div class="editor-bar">
-                    <span class="editor-title">Query</span>
+                    {#if aiReady}
+                        <div class="seg mode-seg desktop-only" role="tablist">
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={mode === 'sql'}
+                                class:active={mode === 'sql'}
+                                onclick={() => (mode = 'sql')}
+                            >
+                                <Code size={13} />SQL
+                            </button>
+                            <button
+                                type="button"
+                                role="tab"
+                                aria-selected={mode === 'ai'}
+                                class:active={mode === 'ai'}
+                                onclick={() => (mode = 'ai')}
+                            >
+                                <Sparkles size={13} />AI query
+                            </button>
+                        </div>
+                    {:else}
+                        <span class="editor-title">Query</span>
+                    {/if}
                     <span class="editor-engine">{info.engineLabel}</span>
-                    {#if history.length}
+                    {#if mode === 'ai'}
+                        <!-- the AI panel has its own controls -->
+                    {:else if history.length}
                         <div class="history">
                             <button
                                 type="button"
@@ -452,24 +763,40 @@
                             {/if}
                         </div>
                     {/if}
-                    <button
-                        type="button"
-                        class="run-btn"
-                        onclick={() => run()}
-                        disabled={running || !sql.trim()}
-                    >
-                        {#if running}
-                            <LoaderCircle size={13} class="spin" />
-                        {:else}
-                            <Play size={13} />
-                        {/if}
-                        Run<span class="kbd desktop-only">{shortcut}</span>
-                    </button>
+                    {#if mode === 'sql'}
+                        <button
+                            type="button"
+                            class="run-btn"
+                            onclick={() => run()}
+                            disabled={running || !sql.trim()}
+                        >
+                            {#if running}
+                                <LoaderCircle size={13} class="spin" />
+                            {:else}
+                                <Play size={13} />
+                            {/if}
+                            Run<span class="kbd desktop-only">{shortcut}</span>
+                        </button>
+                    {/if}
                 </div>
+                {#if aiReady && adapter.ai && aiAvailability}
+                    <div class:hidden={mode !== 'ai'}>
+                        <AiQueryPanel
+                            ai={adapter.ai}
+                            {info}
+                            availability={aiAvailability}
+                            {schemaText}
+                            editorSql={() => sql}
+                            onRun={runFromAi}
+                            onEdit={editFromAi}
+                        />
+                    </div>
+                {/if}
                 <textarea
+                    class:hidden={mode !== 'sql'}
                     bind:this={editor}
                     bind:value={sql}
-                    oninput={() => (confirmSql = null)}
+                    oninput={() => cancelConfirm()}
                     onkeydown={onEditorKey}
                     spellcheck={false}
                     autocomplete="off"
@@ -488,7 +815,7 @@
                     <button
                         type="button"
                         class="strip-cancel"
-                        onclick={() => (confirmSql = null)}
+                        onclick={cancelConfirm}
                     >
                         Cancel
                     </button>
@@ -601,18 +928,32 @@
                                     {/each}
                                 </tr>
                             </thead>
-                            <tbody>
+                            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+                            <tbody onclick={openCell} onkeydown={onGridKey}>
                                 {#each result.rows as row, r (r)}
-                                    <tr>
-                                        <td class="num">{r + 1}</td>
+                                    <tr data-row={r}>
+                                        <td
+                                            class="num"
+                                            title="Show the whole row"
+                                        >
+                                            {r + 1}
+                                        </td>
                                         {#each row as v, i (i)}
                                             <td
                                                 class="value"
                                                 class:null={v === null}
                                                 class:right={numericColumns[i]}
-                                                title={v ?? 'NULL'}
+                                                class:selected={cell?.row ===
+                                                    r && cell.column === i}
+                                                data-col={i}
+                                                title={v !== null &&
+                                                v.length > 200
+                                                    ? `${v.slice(0, 200)}… (click to see all)`
+                                                    : (v ?? 'NULL')}
                                             >
-                                                {v ?? 'NULL'}
+                                                {v !== null && v.length > 1000
+                                                    ? `${v.slice(0, 1000)}…`
+                                                    : (v ?? 'NULL')}
                                             </td>
                                         {/each}
                                     </tr>
@@ -678,6 +1019,41 @@
         </main>
     </div>
 </div>
+
+{#if cell && result?.kind === 'rows' && result.rows[cell.row]}
+    {@const rows = result.rows}
+    <CellDialog
+        columns={result.columns}
+        row={rows[cell.row] ?? []}
+        rowNumber={cell.row + 1}
+        rowCount={rows.length}
+        column={cell.column}
+        cellsTruncated={result.cells_truncated}
+        onNavigate={(row, column) => (cell = { row, column })}
+        onClose={() => (cell = null)}
+    />
+{/if}
+
+{#snippet tableRow(t: DbTable, nested: boolean)}
+    <button
+        type="button"
+        class="table-row"
+        class:nested
+        class:active={selected === t}
+        onclick={() => openTable(t)}
+        title={t.schema ? `${t.schema}.${t.name}` : t.name}
+    >
+        {#if t.kind === 'view'}
+            <Eye size={14} />
+        {:else}
+            <Table size={14} />
+        {/if}
+        <span class="table-name">{t.name}</span>
+        {#if t.row_estimate !== null}
+            <span class="table-total">{formatCompact(t.row_estimate)}</span>
+        {/if}
+    </button>
+{/snippet}
 
 <Toaster />
 
@@ -870,6 +1246,92 @@
         text-overflow: ellipsis;
     }
 
+    .db-select {
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 170px;
+        height: 30px;
+        padding: 0 6px;
+        border-radius: 7px;
+        border: 1px solid var(--wg-line-strong);
+        background: var(--wg-bg);
+        color: var(--wg-text);
+        font: 600 13px var(--wg-mono);
+        text-overflow: ellipsis;
+        cursor: pointer;
+    }
+
+    .db-name-row :global(.spin) {
+        animation: spin 0.9s linear infinite;
+        color: var(--wg-muted);
+        flex: none;
+    }
+
+    .schema-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        min-height: 32px;
+        margin-top: 4px;
+        padding: 0 8px 0 6px;
+        border-radius: 8px;
+        border: 0;
+        background: transparent;
+        color: var(--wg-muted);
+        text-align: left;
+        font: 600 11.5px var(--wg-sans);
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        flex: none;
+
+        :global(.chev) {
+            flex: none;
+            transition: transform 0.15s;
+        }
+
+        &.open :global(.chev) {
+            transform: rotate(90deg);
+        }
+
+        &:hover {
+            background: var(--wg-surface2);
+            color: var(--wg-text);
+        }
+    }
+
+    .schema-name {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-family: var(--wg-mono);
+        text-transform: none;
+        letter-spacing: 0;
+        font-size: 12.5px;
+    }
+
+    .schema-current {
+        font: 500 10px var(--wg-sans);
+        text-transform: none;
+        letter-spacing: 0;
+        padding: 1px 6px;
+        border-radius: 99px;
+        background: var(--wg-accent-soft);
+        color: var(--wg-accent-strong);
+        flex: none;
+    }
+
+    .schema-count {
+        margin-left: auto;
+        font: 400 11px var(--wg-mono);
+        flex: none;
+    }
+
+    .hidden {
+        display: none !important;
+    }
+
     .db-schema {
         font: 400 12px var(--wg-mono);
         color: var(--wg-muted);
@@ -966,6 +1428,10 @@
             background: var(--wg-accent-soft);
             color: var(--wg-accent-strong);
             font-weight: 600;
+        }
+
+        &.nested {
+            padding-left: 26px;
         }
     }
 
@@ -1160,6 +1626,12 @@
         flex: none;
     }
 
+    .mode-seg {
+        button {
+            gap: 5px;
+        }
+    }
+
     .seg {
         display: flex;
         gap: 2px;
@@ -1342,6 +1814,14 @@
     .col-type {
         font: 400 11px var(--wg-mono);
         color: var(--wg-muted);
+    }
+
+    .grid tbody td {
+        cursor: pointer;
+    }
+
+    .grid td.value.selected {
+        box-shadow: inset 0 0 0 2px var(--wg-accent);
     }
 
     .value {

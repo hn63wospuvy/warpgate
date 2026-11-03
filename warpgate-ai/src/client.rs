@@ -6,7 +6,7 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::prompt::{Prompt, ReplyError, parse_reply_text, reply_schema};
+use crate::prompt::{Prompt, ReplyError, parse_reply_text};
 use crate::types::{AiModelInfo, AiProtocol, AiUsage};
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -14,7 +14,6 @@ const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ERROR_MESSAGE_CHARS: usize = 300;
 const ANTHROPIC_VERSION: &str = "2023-06-01";
 const ANTHROPIC_MAX_TOKENS: u32 = 2048;
-const ANTHROPIC_TOOL: &str = "propose_commands";
 const MAX_MODEL_PAGES: usize = 20;
 
 #[derive(Debug, thiserror::Error)]
@@ -477,11 +476,11 @@ impl AiClient {
                 { "role": "user", "content": prompt.user },
             ],
             "tools": [{
-                "name": ANTHROPIC_TOOL,
-                "description": "Propose shell commands for the user's goal and report your assessment.",
-                "input_schema": reply_schema(),
+                "name": prompt.format.tool_name(),
+                "description": prompt.format.tool_description(),
+                "input_schema": prompt.format.schema(),
             }],
-            "tool_choice": { "type": "tool", "name": ANTHROPIC_TOOL },
+            "tool_choice": { "type": "tool", "name": prompt.format.tool_name() },
         });
         let value = send(
             self.anthropic_request(
@@ -499,7 +498,7 @@ impl AiClient {
             .ok_or_else(|| ProviderError::InvalidResponse("no content in the response".into()))?;
         let tool_input = blocks.iter().find_map(|block| {
             (block.get("type").and_then(Value::as_str) == Some("tool_use")
-                && block.get("name").and_then(Value::as_str) == Some(ANTHROPIC_TOOL))
+                && block.get("name").and_then(Value::as_str) == Some(prompt.format.tool_name()))
             .then(|| block.get("input"))
             .flatten()
         });
@@ -647,6 +646,7 @@ mod tests {
         Prompt {
             system: "system JSON".into(),
             user: "user".into(),
+            format: crate::prompt::ReplyFormat::Commands,
         }
     }
 

@@ -16,7 +16,8 @@ use crate::conn::{ConnectionInfo, DbConnection, DbTarget, ReadOnlyRun, STATEMENT
 use crate::error::WebDbError;
 use crate::redact::redact_secrets;
 use crate::types::{
-    DbQueryRequest, DbQueryResult, DbQueryResultKind, DbSessionInfo, DbTable, DbTableStructure,
+    DbQueryRequest, DbQueryResult, DbQueryResultKind, DbSchemaColumn, DbSessionInfo, DbTable,
+    DbTableStructure,
 };
 
 pub const DEFAULT_MAX_ROWS: u32 = 500;
@@ -101,6 +102,18 @@ impl WebDbSession {
             production: self.target.production(),
             server_version: info.server_version,
         }
+    }
+
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
+    pub fn target_name(&self) -> &str {
+        &self.target_name
+    }
+
+    pub const fn kind(&self) -> crate::types::DbKind {
+        self.target.kind()
     }
 
     pub const fn cancellation(&self) -> &CancellationToken {
@@ -199,6 +212,65 @@ impl WebDbSession {
         self.with_connection(|conn| Box::pin(conn.list_tables()))
             .instrument(self.span.clone())
             .await
+    }
+
+    pub async fn list_databases(&self) -> Result<Vec<String>, WebDbError> {
+        self.touch();
+        self.with_connection(|conn| Box::pin(conn.list_databases()))
+            .instrument(self.span.clone())
+            .await
+    }
+
+    pub async fn schema_overview(&self) -> Result<Vec<DbSchemaColumn>, WebDbError> {
+        self.touch();
+        self.with_connection(|conn| Box::pin(conn.schema_overview()))
+            .instrument(self.span.clone())
+            .await
+    }
+
+    /// Reconnects to another database of the target. Session state of the old
+    /// connection (transactions, `SET`s, temporary tables) is gone afterwards;
+    /// if the new connection fails, the old one is kept.
+    pub async fn switch_database(&self, database: &str) -> Result<DbSessionInfo, WebDbError> {
+        self.touch();
+        async {
+            let mut guard = self.conn.lock().await;
+            let connect = DbConnection::connect(&self.target, Some(database), &*self.secrets);
+            let mut conn = tokio::select! {
+                () = self.cancel.cancelled() => return Err(WebDbError::Closed),
+                conn = tokio::time::timeout(CLIENT_TIMEOUT, connect) => {
+                    conn.map_err(|_| WebDbError::Timeout)??
+                }
+            };
+            let info = match tokio::time::timeout(CLIENT_TIMEOUT, conn.info()).await {
+                Ok(Ok(info)) => info,
+                Ok(Err(error)) => {
+                    conn.close().await;
+                    return Err(error.into());
+                }
+                Err(_) => {
+                    conn.close().await;
+                    return Err(WebDbError::Timeout);
+                }
+            };
+            let old = guard.replace(conn);
+            *self.info.lock().unwrap_or_else(PoisonError::into_inner) = info;
+            // the user asked for a fresh connection: no "connection reset" notice
+            self.state_reset.store(false, Ordering::SeqCst);
+            drop(guard);
+            info!(
+                user = %self.username,
+                target = %self.target_name,
+                database = %self.current_database(),
+                "Switched to another database"
+            );
+            if let Some(old) = old {
+                let _ = tokio::time::timeout(Duration::from_secs(5), old.close()).await;
+            }
+            Ok(self.info())
+        }
+        .instrument(self.span.clone())
+        .await
     }
 
     pub async fn table_structure(

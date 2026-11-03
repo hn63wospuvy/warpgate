@@ -20,6 +20,14 @@ export interface DbTable {
     row_estimate: number | null
 }
 
+/** One column of a schema overview (every column of every table) */
+export interface DbSchemaColumn {
+    schema: string | null
+    table: string
+    column: string
+    data_type: string
+}
+
 export interface DbColumn {
     name: string
     data_type: string
@@ -78,9 +86,24 @@ export interface DbConsoleInfo {
     historyKey: string
 }
 
+/** Lets the console's AI tab ask about this database */
+export interface DbAiContext {
+    /** The live web-db session, or for a local SQLite file the web SSH session */
+    sessionId: string
+    engine: 'mysql' | 'postgres' | 'sqlite'
+    serverVersion: string | null
+}
+
 export interface DbAdapter {
+    /** Changes when the session switches to another database */
     readonly info: DbConsoleInfo
+    /** Absent when the AI assistant can't be used with this database */
+    readonly ai?: DbAiContext
     listTables(): Promise<DbTable[]>
+    /** Databases the session can switch to; absent if it can't */
+    listDatabases?(): Promise<string[]>
+    switchDatabase?(database: string): Promise<void>
+    schemaOverview(): Promise<DbSchemaColumn[]>
     tableStructure(
         name: string,
         schema?: string | null,

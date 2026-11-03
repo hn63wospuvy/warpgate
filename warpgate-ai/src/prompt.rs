@@ -29,6 +29,42 @@ const MAX_MESSAGE_CHARS: usize = 4000;
 pub struct Prompt {
     pub system: String,
     pub user: String,
+    pub format: ReplyFormat,
+}
+
+/// The shape of the JSON object the model must reply with
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyFormat {
+    /// Shell commands for the web SSH terminal ([`reply_schema`])
+    Commands,
+    /// One SQL statement for the database console ([`crate::sql::sql_reply_schema`])
+    Sql,
+}
+
+impl ReplyFormat {
+    /// Name of the Anthropic tool the reply is forced through
+    pub const fn tool_name(self) -> &'static str {
+        match self {
+            Self::Commands => "propose_commands",
+            Self::Sql => "propose_sql",
+        }
+    }
+
+    pub const fn tool_description(self) -> &'static str {
+        match self {
+            Self::Commands => {
+                "Propose shell commands for the user's goal and report your assessment."
+            }
+            Self::Sql => "Propose one SQL statement for the user's question and explain it.",
+        }
+    }
+
+    pub fn schema(self) -> Value {
+        match self {
+            Self::Commands => reply_schema(),
+            Self::Sql => crate::sql::sql_reply_schema(),
+        }
+    }
 }
 
 /// Request options that are decided by the server
@@ -115,7 +151,7 @@ pub fn head_tail_chars(text: &str, max: usize) -> String {
     format!("{head}\n[…{} characters cut…]\n{tail}", count - max)
 }
 
-fn truncate_chars(text: &str, max: usize) -> String {
+pub(crate) fn truncate_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_owned()
     } else {
@@ -145,7 +181,7 @@ fn environment_section(env: &AiEnvironment) -> String {
     out
 }
 
-fn fenced(text: &str) -> String {
+pub(crate) fn fenced(text: &str) -> String {
     // A fence the text cannot close
     let mut fence = "```".to_owned();
     while text.contains(&fence) {
@@ -284,6 +320,7 @@ pub fn build_prompt(request: &AiAssistRequest, options: PromptOptions) -> Prompt
     Prompt {
         system: system_prompt(),
         user,
+        format: ReplyFormat::Commands,
     }
 }
 
@@ -366,7 +403,7 @@ pub fn parse_reply_text(text: &str) -> Result<Value, ReplyError> {
     serde_json::from_str(candidate).map_err(|e| ReplyError::Invalid(e.to_string()))
 }
 
-fn value_as_string(value: Option<&Value>) -> String {
+pub(crate) fn value_as_string(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Null) | None => String::new(),
