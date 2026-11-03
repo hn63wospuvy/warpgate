@@ -13,14 +13,26 @@ body {
     --bs-emphasis-color: var(--wg-text);
 }
 
-h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 {
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.h1,
+.h2,
+.h3,
+.h4,
+.h5,
+.h6 {
     font-family: var(--wg-sans);
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--wg-text);
 }
 
-.text-muted, .text-secondary {
+.text-muted,
+.text-secondary {
     color: var(--wg-muted) !important;
 }
 
@@ -33,7 +45,11 @@ a {
     }
 }
 
-code, kbd, pre, .font-monospace, .mono {
+code,
+kbd,
+pre,
+.font-monospace,
+.mono {
     font-family: var(--wg-mono);
 }
 
@@ -101,7 +117,14 @@ code {
     --bs-btn-border-radius: 10px;
 }
 
-@mixin wg-btn($bg, $fg, $border, $hover-bg, $hover-fg: $fg, $hover-border: $border) {
+@mixin wg-btn(
+    $bg,
+    $fg,
+    $border,
+    $hover-bg,
+    $hover-fg: $fg,
+    $hover-border: $border
+) {
     --bs-btn-bg: #{$bg};
     --bs-btn-color: #{$fg};
     --bs-btn-border-color: #{$border};
@@ -116,28 +139,66 @@ code {
     --bs-btn-disabled-border-color: #{$border};
 }
 
-.btn-primary, .btn-success {
-    @include wg-btn(var(--wg-accent), var(--wg-accent-ink), var(--wg-accent), var(--wg-accent-strong), var(--wg-accent-ink), var(--wg-accent-strong));
+.btn-primary,
+.btn-success {
+    @include wg-btn(
+        var(--wg-accent),
+        var(--wg-accent-ink),
+        var(--wg-accent),
+        var(--wg-accent-strong),
+        var(--wg-accent-ink),
+        var(--wg-accent-strong)
+    );
     font-weight: 600;
 }
 
-.btn-secondary, .btn-light, .btn-info, .btn-outline-secondary, .btn-outline-primary,
-.btn-outline-success, .btn-outline-info, .btn-outline-light, .btn-outline-dark, .btn-dark {
-    @include wg-btn(var(--wg-surface), var(--wg-text), var(--wg-line-strong), var(--wg-surface2));
+.btn-secondary,
+.btn-light,
+.btn-info,
+.btn-outline-secondary,
+.btn-outline-primary,
+.btn-outline-success,
+.btn-outline-info,
+.btn-outline-light,
+.btn-outline-dark,
+.btn-dark {
+    @include wg-btn(
+        var(--wg-surface),
+        var(--wg-text),
+        var(--wg-line-strong),
+        var(--wg-surface2)
+    );
 }
 
-.btn-outline-primary:hover, .btn-outline-success:hover {
+.btn-outline-primary:hover,
+.btn-outline-success:hover {
     --bs-btn-hover-bg: var(--wg-accent);
     --bs-btn-hover-color: var(--wg-accent-ink);
     --bs-btn-hover-border-color: var(--wg-accent);
 }
 
-.btn-danger, .btn-outline-danger {
-    @include wg-btn(var(--wg-danger-soft), var(--wg-danger), transparent, var(--wg-danger), var(--wg-accent-ink), var(--wg-danger));
+.btn-danger,
+.btn-outline-danger {
+    @include wg-btn(
+        var(--wg-danger-soft),
+        var(--wg-danger),
+        transparent,
+        var(--wg-danger),
+        var(--wg-accent-ink),
+        var(--wg-danger)
+    );
 }
 
-.btn-warning, .btn-outline-warning {
-    @include wg-btn(var(--wg-warn-soft), var(--wg-warn), transparent, var(--wg-warn), var(--wg-accent-ink), var(--wg-warn));
+.btn-warning,
+.btn-outline-warning {
+    @include wg-btn(
+        var(--wg-warn-soft),
+        var(--wg-warn),
+        transparent,
+        var(--wg-warn),
+        var(--wg-accent-ink),
+        var(--wg-warn)
+    );
 }
 
 .btn-link {
@@ -151,7 +212,13 @@ code {
 }
 
 .btn-ghost {
-    @include wg-btn(transparent, var(--wg-muted), transparent, var(--wg-surface2), var(--wg-text));
+    @include wg-btn(
+        transparent,
+        var(--wg-muted),
+        transparent,
+        var(--wg-surface2),
+        var(--wg-text)
+    );
 }
 
 .btn-icon {
@@ -168,7 +235,8 @@ code {
 }
 
 // Forms
-.form-control, .form-select {
+.form-control,
+.form-select {
     background-color: var(--wg-surface);
     border: 1px solid var(--wg-line-strong);
     border-radius: var(--wg-radius);
@@ -188,7 +256,8 @@ code {
     }
 }
 
-.form-label, label.form-label {
+.form-label,
+label.form-label {
     font-size: 0.8125rem;
     font-weight: 500;
     color: var(--wg-muted);
@@ -292,7 +361,8 @@ code {
     padding: 1rem 1.25rem;
     border-bottom: 1px solid var(--wg-line);
 
-    h5, .modal-title {
+    h5,
+    .modal-title {
         margin: 0;
         text-align: left;
         font-size: 1rem;
@@ -338,7 +408,8 @@ code {
     letter-spacing: 0;
 }
 
-.text-bg-primary, .text-bg-success {
+.text-bg-primary,
+.text-bg-success {
     color: var(--wg-accent-strong) !important;
     background-color: var(--wg-accent-soft) !important;
 }
@@ -353,7 +424,10 @@ code {
     background-color: var(--wg-warn-soft) !important;
 }
 
-.text-bg-secondary, .text-bg-info, .text-bg-light, .text-bg-dark {
+.text-bg-secondary,
+.text-bg-info,
+.text-bg-light,
+.text-bg-dark {
     color: var(--wg-muted) !important;
     background-color: var(--wg-surface2) !important;
 }
@@ -374,12 +448,15 @@ code {
     --bs-alert-color: var(--wg-warn);
 }
 
-.alert-success, .alert-primary {
+.alert-success,
+.alert-primary {
     --bs-alert-bg: var(--wg-accent-soft);
     --bs-alert-color: var(--wg-accent-strong);
 }
 
-.alert-info, .alert-secondary, .alert-light {
+.alert-info,
+.alert-secondary,
+.alert-light {
     --bs-alert-bg: var(--wg-surface2);
     --bs-alert-color: var(--wg-text);
 }
@@ -401,7 +478,8 @@ code {
             background: var(--wg-surface2);
         }
 
-        &:active, &.active {
+        &:active,
+        &.active {
             color: var(--wg-accent-strong);
             background: var(--wg-accent-soft);
 
@@ -416,7 +494,9 @@ code {
     --bs-nav-tabs-border-color: var(--wg-line);
     --bs-nav-tabs-link-active-bg: var(--wg-surface);
     --bs-nav-tabs-link-active-color: var(--wg-text);
-    --bs-nav-tabs-link-active-border-color: var(--wg-line) var(--wg-line) var(--wg-surface);
+    --bs-nav-tabs-link-active-border-color: var(--wg-line) var(--wg-line) var(
+        --wg-surface
+    );
 
     .nav-link {
         color: var(--wg-muted);
@@ -468,7 +548,8 @@ code {
 }
 
 @keyframes wgpulse {
-    0%, 100% {
+    0%,
+    100% {
         opacity: 1;
     }
     50% {

@@ -1,5 +1,6 @@
-// Design tokens of the 2026 redesign. Each theme file includes exactly one of these
-// mixins on :root, so components can use `var(--wg-*)` without knowing the theme.
+/* biome-ignore-all lint/correctness/noUnknownUnit: Biome's SCSS parser misreads hex colors such as #0c0e0f in custom properties inside mixins as number+unit */
+/* Design tokens of the 2026 redesign. Each theme file includes exactly one of these */
+/* mixins on :root, so components can use `var(--wg-*)` without knowing the theme. */
 
 @mixin wg-tokens-common {
     --wg-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -11,7 +12,7 @@
     --wg-content-max: 1160px;
     --wg-sidebar-width: 256px;
     --wg-topbar-height: 60px;
-    // The terminal and recording player stay dark in both themes
+    /* The terminal and recording player stay dark in both themes */
     --wg-term-bg: #0c0e0f;
     --wg-term-bar: #141719;
     --wg-term-fg: #cfd3cc;
@@ -36,9 +37,14 @@
     --wg-warn: oklch(0.62 0.14 70);
     --wg-warn-soft: oklch(0.96 0.04 80);
     --wg-ok: oklch(0.56 0.13 155);
-    --wg-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -12px rgba(0, 0, 0, 0.12);
+    --wg-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -12px rgba(
+        0,
+        0,
+        0,
+        0.12
+    );
     --wg-backdrop: rgba(5, 6, 8, 0.45);
-    // Per-protocol hue helpers: L/C used with `oklch(var(--wg-kind-l) var(--wg-kind-c) <hue>)`
+    /* Per-protocol hue helpers: L/C used with `oklch(var(--wg-kind-l) var(--wg-kind-c) <hue>)` */
     --wg-kind-fg-l: 0.5;
     --wg-kind-bg-l: 0.95;
     --wg-kind-bg-c: 0.035;
@@ -62,7 +68,12 @@
     --wg-warn: oklch(0.8 0.13 80);
     --wg-warn-soft: oklch(0.3 0.05 80);
     --wg-ok: oklch(0.74 0.13 155);
-    --wg-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -12px rgba(0, 0, 0, 0.6);
+    --wg-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -12px rgba(
+        0,
+        0,
+        0,
+        0.6
+    );
     --wg-backdrop: rgba(0, 0, 0, 0.6);
     --wg-kind-fg-l: 0.8;
     --wg-kind-bg-l: 0.32;
