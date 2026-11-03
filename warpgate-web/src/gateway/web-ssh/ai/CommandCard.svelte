@@ -8,24 +8,35 @@
         Keyboard,
         LoaderCircle,
         Play,
+        ShieldAlert,
         SkipForward,
         TriangleAlert,
     } from '@lucide/svelte'
     import { showToast } from 'common/ui/toast'
     import type { CommandCard } from './agent.svelte'
     import { truncateOutput } from './context'
+    import { revealHidden } from './risk'
 
     interface Props {
         card: CommandCard
         /** Another command or request is in progress */
         busy: boolean
+        /** Auto mode is on (show why a card waits for approval) */
+        auto: boolean
         onRun: () => void
         onSkip: () => void
         onConfirm: () => void
         onCancel: () => void
     }
 
-    let { card, busy, onRun, onSkip, onConfirm, onCancel }: Props = $props()
+    let { card, busy, auto, onRun, onSkip, onConfirm, onCancel }: Props =
+        $props()
+
+    // Exactly what would be typed; a command with hidden characters is shown
+    // escaped and is never sent
+    const shownCommand = $derived(
+        card.hidden ? revealHidden(card.command) : card.command,
+    )
 
     let el: HTMLDivElement | undefined = $state()
 
@@ -95,7 +106,7 @@
 
     async function copy() {
         try {
-            await navigator.clipboard.writeText(card.command)
+            await navigator.clipboard.writeText(shownCommand)
             showToast('Command copied')
         } catch {
             showToast('Could not copy')
@@ -143,7 +154,7 @@
     </div>
 
     <div class="cmd-row">
-        <code class="cmd">{card.command}</code>
+        <code class="cmd">{shownCommand}</code>
         <button
             type="button"
             class="copy"
@@ -157,6 +168,14 @@
 
     {#if card.explanation}
         <div class="explain">{card.explanation}</div>
+    {/if}
+
+    {#if auto &&
+        card.autoBlock &&
+        (card.status === 'pending' || card.status === 'confirm')}
+        <div class="approval">
+            <ShieldAlert size={12} />Needs approval: {card.autoBlock}
+        </div>
     {/if}
 
     {#if card.error}
@@ -185,15 +204,17 @@
         </div>
     {:else if card.status === 'pending'}
         <div class="actions">
-            <button
-                type="button"
-                class="btn-run"
-                class:danger={card.risk === 'destructive'}
-                disabled={busy}
-                onclick={onRun}
-            >
-                <Play size={12} />Run
-            </button>
+            {#if !card.hidden}
+                <button
+                    type="button"
+                    class="btn-run"
+                    class:danger={card.risk === 'destructive'}
+                    disabled={busy}
+                    onclick={onRun}
+                >
+                    <Play size={12} />Run
+                </button>
+            {/if}
             <button type="button" class="btn-ghost-sm" onclick={onSkip}>
                 <SkipForward size={12} />Skip
             </button>
@@ -384,6 +405,18 @@
             flex: none;
             margin-top: 2px;
         }
+    }
+
+    .approval {
+        display: inline-flex;
+        align-items: center;
+        align-self: flex-start;
+        gap: 5px;
+        padding: 2px 8px;
+        border-radius: 6px;
+        background: var(--wg-warn-soft);
+        color: var(--wg-warn);
+        font: 500 11.5px var(--wg-sans);
     }
 
     .note {

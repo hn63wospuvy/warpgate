@@ -282,7 +282,7 @@
                 class="auto"
                 role="switch"
                 aria-checked={autoPref}
-                title="Runs safe commands automatically; destructive and interactive commands always ask"
+                title="Runs read-only/safe single commands automatically; anything else asks"
                 onclick={toggleAuto}
             >
                 Auto
@@ -296,8 +296,8 @@
         <div class="auto-note">
             <Info size={13} />
             <span
-                >Auto runs safe commands automatically; destructive and
-                interactive commands always ask.</span
+                >Auto runs read-only/safe single commands automatically;
+                anything else asks.</span
             >
         </div>
     {/if}
@@ -312,7 +312,7 @@
                 <p>
                     The assistant suggests shell commands and explains them.
                     {auto
-                        ? 'In Auto mode, safe ones run by themselves.'
+                        ? 'In Auto mode, read-only single commands run by themselves; anything else asks.'
                         : 'Nothing runs until you click Run.'}
                 </p>
                 <div class="examples">
@@ -371,6 +371,7 @@
                                     <CommandCard
                                         {card}
                                         busy={agent.busy || !connected}
+                                        {auto}
                                         onRun={() => agent.run(entry, card)}
                                         onSkip={() => agent.skip(entry, card)}
                                         onConfirm={() =>

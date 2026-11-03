@@ -15,7 +15,13 @@ import {
     aiAssist,
 } from 'gateway/lib/ai'
 import { buildEnvironment, buildScreen, ConversationContext } from './context'
-import { escalateInteractive, escalateRisk, type Risk } from './risk'
+import {
+    autoRunBlocker,
+    escalateInteractive,
+    escalateRisk,
+    hasHiddenCharacters,
+    type Risk,
+} from './risk'
 import { CommandRunner, RunnerError, type TerminalAccess } from './runner'
 
 export const MAX_AUTO_ROUNDS = 8
@@ -38,6 +44,10 @@ export interface CommandCard {
     /** What the server said, when the client escalated it */
     serverRisk: Risk
     interactive: boolean
+    /** Why Auto mode may not run this one by itself (null: it may) */
+    autoBlock: string | null
+    /** Has control/invisible characters: shown escaped, never sent */
+    hidden: boolean
     status: CardStatus
     output?: string
     note?: string
@@ -89,8 +99,12 @@ const FINAL: CardStatus[] = [
     'rejected',
 ]
 
+/**
+ * Auto mode only runs safe, non-interactive, "transparent" single commands
+ * (see autoRunBlocker); everything else waits for a click.
+ */
 export function needsApproval(card: CommandCard): boolean {
-    return card.risk === 'destructive' || card.interactive
+    return card.autoBlock !== null || card.hidden
 }
 
 function resultStatus(status: CardStatus): AiExecutionStatus {
@@ -181,7 +195,7 @@ export class AiAgent {
 
     /** Run one card (destructive ones go through a confirm step first) */
     run(entry: AssistantEntry, card: CommandCard): void {
-        if (this.busy || card.status !== 'pending') {
+        if (this.busy || card.status !== 'pending' || card.hidden) {
             return
         }
         if (card.risk === 'destructive') {
@@ -373,14 +387,22 @@ export class AiAgent {
                     ? c.risk
                     : 'caution'
             ) as Risk
+            const risk = escalateRisk(c.risk, c.command)
+            const interactive = escalateInteractive(c.interactive, c.command)
+            const hidden = hasHiddenCharacters(c.command)
             return {
                 id: nextId++,
                 command: c.command,
                 explanation: c.explanation,
-                risk: escalateRisk(c.risk, c.command),
+                risk,
                 serverRisk,
-                interactive: escalateInteractive(c.interactive, c.command),
+                interactive,
+                autoBlock: autoRunBlocker(c.command, risk, interactive),
+                hidden,
                 status: 'pending',
+                error: hidden
+                    ? 'Contains hidden control characters (shown as escapes), so it is never sent to the shell.'
+                    : undefined,
             }
         })
         this.entries.push({
@@ -452,8 +474,19 @@ export class AiAgent {
             if (card.status !== 'pending' && card.status !== 'confirm') {
                 continue
             }
+            if (card.hidden) {
+                // what's displayed isn't what would be typed: never send it
+                card.status = 'rejected'
+                card.note = 'Not run: contains hidden control characters.'
+                continue
+            }
             if (auto && !this.host.auto()) {
                 // Auto was switched off mid-batch: leave the rest to the user
+                break
+            }
+            if (auto && needsApproval(card)) {
+                // defence in depth: auto batches only ever hold approved-safe cards
+                entry.autoPause = 'approval'
                 break
             }
             const confirmed = firstConfirmed && i === 0
