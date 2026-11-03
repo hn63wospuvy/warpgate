@@ -23,6 +23,26 @@
 
     const action = $derived(primaryAction(target, $serverInfo))
     const ActionIcon = $derived(action.icon)
+
+    /** Compact "2h ago" form; the card footer has little room next to the action button */
+    function shortAgo(t: Date): string {
+        const minutes = Math.floor((Date.now() - t.getTime()) / 60_000)
+        if (minutes < 1) {
+            return 'just now'
+        }
+        if (minutes < 60) {
+            return `${minutes}m ago`
+        }
+        const hours = Math.floor(minutes / 60)
+        if (hours < 24) {
+            return `${hours}h ago`
+        }
+        const days = Math.floor(hours / 24)
+        if (days < 30) {
+            return `${days}d ago`
+        }
+        return t.toLocaleDateString()
+    }
 </script>
 
 <div class="target-card" class:busy>
@@ -55,9 +75,9 @@
                 Last used
                 <time
                     datetime={target.lastUsed.toISOString()}
-                    title={target.lastUsed.toLocaleString()}
+                    title={`${timeAgo(target.lastUsed)} · ${target.lastUsed.toLocaleString()}`}
                 >
-                    {timeAgo(target.lastUsed)}
+                    {shortAgo(target.lastUsed)}
                 </time>
             {:else}
                 Never used
