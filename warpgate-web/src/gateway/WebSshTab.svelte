@@ -36,6 +36,7 @@
     import { Terminal } from '@xterm/xterm'
     import { onDestroy } from 'svelte'
     import * as Zmodem from 'zmodem.js'
+    import type { TerminalAccess, TerminalRow } from './web-ssh/ai/runner'
     import { parseOsc7 } from './web-ssh/format'
     import { attachTouchScroll } from './web-ssh/touchScroll'
 
@@ -331,9 +332,15 @@
         })
     })
 
+    /** When output last reached the terminal (used to detect an idle shell) */
+    let lastOutputAt = 0
+
     export function write(data: Uint8Array): void {
+        lastOutputAt = Date.now()
         if (zmodem.feed(data) === ZmodemFeedResult.Passthrough) {
-            terminal.write(data)
+            terminal.write(data, () => {
+                lastOutputAt = Date.now()
+            })
         }
     }
 
@@ -365,6 +372,62 @@
 
     export function getSize(): { cols: number; rows: number } {
         return { cols: terminal.cols, rows: terminal.rows }
+    }
+
+    /** Lets the AI assistant type commands and read their output */
+    export function terminalAccess(): TerminalAccess {
+        return {
+            submit(command: string) {
+                if (readOnly || disposed) {
+                    return
+                }
+                // bracketed paste (when the shell supports it) keeps tabs and
+                // newlines literal; Enter then runs the whole thing
+                terminal.paste(command)
+                terminal.input('\r', true)
+            },
+            isWritable: () => !readOnly && !disposed,
+            isAlternateScreen: () =>
+                terminal.buffer.active.type === 'alternate',
+            cursor() {
+                const buffer = terminal.buffer.active
+                const row = buffer.baseY + buffer.cursorY
+                const line = buffer.getLine(row)
+                return {
+                    row,
+                    before:
+                        line?.translateToString(false, 0, buffer.cursorX) ?? '',
+                    after: line?.translateToString(true, buffer.cursorX) ?? '',
+                }
+            },
+            markCursorLine: () => terminal.registerMarker(0) ?? null,
+            readRows(from: number, to: number) {
+                const buffer = terminal.buffer.active
+                const rows: TerminalRow[] = []
+                for (
+                    let i = Math.max(0, from);
+                    i < Math.min(to, buffer.length);
+                    i++
+                ) {
+                    const line = buffer.getLine(i)
+                    rows.push({
+                        text: line?.translateToString(true) ?? '',
+                        wrapped: !!line?.isWrapped,
+                    })
+                }
+                return rows
+            },
+            tailLines(count: number) {
+                const buffer = terminal.buffer.active
+                const end = buffer.baseY + buffer.cursorY + 1
+                const lines: string[] = []
+                for (let i = Math.max(0, end - count); i < end; i++) {
+                    lines.push(buffer.getLine(i)?.translateToString(true) ?? '')
+                }
+                return lines
+            },
+            lastOutputAt: () => lastOutputAt,
+        }
     }
 
     function mountTerminal(el: HTMLDivElement) {

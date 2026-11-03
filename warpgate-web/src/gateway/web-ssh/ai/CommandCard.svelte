@@ -1,0 +1,517 @@
+<script lang="ts">
+    import {
+        Ban,
+        Check,
+        ChevronRight,
+        Clock,
+        Copy,
+        Keyboard,
+        LoaderCircle,
+        Play,
+        SkipForward,
+        TriangleAlert,
+    } from '@lucide/svelte'
+    import { showToast } from 'common/ui/toast'
+    import type { CommandCard } from './agent.svelte'
+    import { truncateOutput } from './context'
+
+    interface Props {
+        card: CommandCard
+        /** Another command or request is in progress */
+        busy: boolean
+        onRun: () => void
+        onSkip: () => void
+        onConfirm: () => void
+        onCancel: () => void
+    }
+
+    let { card, busy, onRun, onSkip, onConfirm, onCancel }: Props = $props()
+
+    let el: HTMLDivElement | undefined = $state()
+
+    // Bring the confirm step (or a start error) into view. Only the
+    // conversation list scrolls: scrollIntoView() would also shift the
+    // overflow-hidden terminal layout around it.
+    function reveal() {
+        const scroller = el?.closest<HTMLElement>('[data-ai-scroll]')
+        if (!el || !scroller) {
+            return
+        }
+        const box = el.getBoundingClientRect()
+        const view = scroller.getBoundingClientRect()
+        if (box.bottom > view.bottom) {
+            scroller.scrollBy({
+                top: Math.min(box.bottom - view.bottom + 8, box.top - view.top),
+                behavior: 'smooth',
+            })
+        } else if (box.top < view.top) {
+            scroller.scrollBy({
+                top: box.top - view.top - 8,
+                behavior: 'smooth',
+            })
+        }
+    }
+
+    $effect(() => {
+        if (card.status === 'confirm' || card.error) {
+            requestAnimationFrame(reveal)
+        }
+    })
+
+    const shownOutput = $derived(card.output ? truncateOutput(card.output) : '')
+
+    const statusLabel = $derived.by(() => {
+        switch (card.status) {
+            case 'running':
+                return 'Running…'
+            case 'completed':
+                return card.interactive ? 'Sent to terminal' : 'Completed'
+            case 'timeout':
+                return 'Timed out'
+            case 'stopped':
+                return 'Stopped'
+            case 'skipped':
+                return 'Skipped'
+            case 'rejected':
+                return 'Cancelled'
+            default:
+                return ''
+        }
+    })
+
+    function seconds(ms: number | undefined): string {
+        if (ms === undefined) {
+            return ''
+        }
+        return ms < 10_000
+            ? `${(ms / 1000).toFixed(1)}s`
+            : `${Math.round(ms / 1000)}s`
+    }
+
+    function lineCount(text: string): string {
+        const n = text.split('\n').length
+        return `${n} line${n === 1 ? '' : 's'}`
+    }
+
+    async function copy() {
+        try {
+            await navigator.clipboard.writeText(card.command)
+            showToast('Command copied')
+        } catch {
+            showToast('Could not copy')
+        }
+    }
+</script>
+
+<div
+    bind:this={el}
+    class="card-cmd risk-{card.risk}"
+    class:confirming={card.status === 'confirm'}
+    class:muted={card.status === 'skipped' || card.status === 'rejected'}
+>
+    <div class="meta">
+        <span class="risk">{card.risk}</span>
+        {#if card.interactive}
+            <span class="tag"><Keyboard size={11} />interactive</span>
+        {/if}
+        {#if card.risk !== card.serverRisk}
+            <span
+                class="escalated"
+                title="The assistant rated this {card.serverRisk}; a client-side check raised it to {card.risk}."
+                >raised</span
+            >
+        {/if}
+        <span class="grow"></span>
+        {#if statusLabel}
+            <span class="status status-{card.status}">
+                {#if card.status === 'running'}
+                    <LoaderCircle size={12} class="spin" />
+                {:else if card.status === 'completed'}
+                    <Check size={12} />
+                {:else if card.status === 'timeout'}
+                    <Clock size={12} />
+                {:else if card.status === 'rejected' ||
+                    card.status === 'stopped'}
+                    <Ban size={12} />
+                {/if}
+                {statusLabel}
+                {#if card.durationMs !== undefined && card.status !== 'skipped'}
+                    <span class="dur">{seconds(card.durationMs)}</span>
+                {/if}
+            </span>
+        {/if}
+    </div>
+
+    <div class="cmd-row">
+        <code class="cmd">{card.command}</code>
+        <button
+            type="button"
+            class="copy"
+            aria-label="Copy command"
+            title="Copy"
+            onclick={copy}
+        >
+            <Copy size={13} />
+        </button>
+    </div>
+
+    {#if card.explanation}
+        <div class="explain">{card.explanation}</div>
+    {/if}
+
+    {#if card.error}
+        <div class="error" role="alert">
+            <TriangleAlert size={13} />{card.error}
+        </div>
+    {/if}
+
+    {#if card.status === 'confirm'}
+        <div class="confirm" role="alertdialog" aria-label="Confirm command">
+            <span class="q"
+                ><TriangleAlert size={14} />Run destructive command?</span
+            >
+            <span class="grow"></span>
+            <button type="button" class="btn-ghost-sm" onclick={onCancel}>
+                Cancel
+            </button>
+            <button
+                type="button"
+                class="btn-danger-sm"
+                disabled={busy}
+                onclick={onConfirm}
+            >
+                Run anyway
+            </button>
+        </div>
+    {:else if card.status === 'pending'}
+        <div class="actions">
+            <button
+                type="button"
+                class="btn-run"
+                class:danger={card.risk === 'destructive'}
+                disabled={busy}
+                onclick={onRun}
+            >
+                <Play size={12} />Run
+            </button>
+            <button type="button" class="btn-ghost-sm" onclick={onSkip}>
+                <SkipForward size={12} />Skip
+            </button>
+        </div>
+    {/if}
+
+    {#if card.note}
+        <div class="note">{card.note}</div>
+    {/if}
+
+    {#if card.status === 'completed' ||
+        card.status === 'timeout' ||
+        card.status === 'stopped'}
+        {#if !card.interactive}
+            <details class="output">
+                <summary>
+                    <ChevronRight size={12} class="chev" />
+                    {shownOutput
+                        ? `Output · ${lineCount(shownOutput)}`
+                        : 'No output'}
+                </summary>
+                {#if shownOutput}
+                    <pre>{shownOutput}</pre>
+                {/if}
+            </details>
+        {/if}
+    {/if}
+</div>
+
+<style lang="scss">
+    .card-cmd {
+        --risk: var(--wg-ok);
+        border: 1px solid var(--wg-line);
+        border-radius: 10px;
+        background: var(--wg-bg);
+        padding: 9px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+
+        &.risk-caution {
+            --risk: var(--wg-warn);
+        }
+
+        &.risk-destructive {
+            --risk: var(--wg-danger);
+        }
+
+        &.confirming {
+            border-color: var(--wg-danger);
+            box-shadow: 0 0 0 1px var(--wg-danger);
+        }
+
+        &.muted {
+            opacity: 0.6;
+        }
+    }
+
+    .grow {
+        flex: 1;
+    }
+
+    .meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        font: 500 11px var(--wg-sans);
+    }
+
+    .risk {
+        padding: 1px 7px;
+        border-radius: 99px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        font-size: 10px;
+        font-weight: 600;
+        color: var(--risk);
+        background: color-mix(in oklch, var(--risk) 14%, transparent);
+    }
+
+    .tag,
+    .escalated {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 1px 7px;
+        border-radius: 99px;
+        border: 1px solid var(--wg-line-strong);
+        color: var(--wg-muted);
+        font-size: 10.5px;
+    }
+
+    .escalated {
+        cursor: help;
+    }
+
+    .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--wg-muted);
+
+        &.status-completed {
+            color: var(--wg-ok);
+        }
+
+        &.status-timeout,
+        &.status-stopped {
+            color: var(--wg-warn);
+        }
+
+        &.status-rejected {
+            color: var(--wg-danger);
+        }
+
+        .dur {
+            font-family: var(--wg-mono);
+            color: var(--wg-muted);
+        }
+
+        :global(.spin) {
+            animation: ai-spin 1s linear infinite;
+        }
+    }
+
+    @keyframes ai-spin {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+
+    .cmd-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        border-left: 3px solid var(--risk);
+        border-radius: 6px;
+        background: var(--wg-surface2);
+        padding: 7px 6px 7px 9px;
+    }
+
+    .cmd {
+        flex: 1;
+        min-width: 0;
+        font: 500 12.5px/1.5 var(--wg-mono);
+        color: var(--wg-text);
+        white-space: pre-wrap;
+        word-break: break-word;
+        background: none;
+        padding: 0;
+    }
+
+    .copy {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 22px;
+        height: 22px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--wg-muted);
+        cursor: pointer;
+
+        &:hover {
+            color: var(--wg-text);
+            background: var(--wg-line);
+        }
+    }
+
+    .explain {
+        font-size: 12.5px;
+        line-height: 1.45;
+        color: var(--wg-muted);
+    }
+
+    .error {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        font-size: 12px;
+        line-height: 1.4;
+        color: var(--wg-danger);
+
+        :global(svg) {
+            flex: none;
+            margin-top: 2px;
+        }
+    }
+
+    .note {
+        font-size: 11.5px;
+        color: var(--wg-muted);
+        font-style: italic;
+    }
+
+    .actions,
+    .confirm {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .confirm {
+        padding: 7px 8px;
+        border-radius: 8px;
+        background: var(--wg-danger-soft);
+
+        .q {
+            flex: 1 1 100%;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font: 600 12.5px var(--wg-sans);
+            color: var(--wg-danger);
+        }
+    }
+
+    button {
+        font-family: var(--wg-sans);
+    }
+
+    .btn-run,
+    .btn-ghost-sm,
+    .btn-danger-sm {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 28px;
+        padding: 0 11px;
+        border-radius: 7px;
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+
+        &:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+    }
+
+    .btn-run {
+        border: 0;
+        background: var(--wg-accent);
+        color: var(--wg-accent-ink);
+
+        &:hover:not(:disabled) {
+            background: var(--wg-accent-strong);
+        }
+
+        &.danger {
+            background: var(--wg-danger-soft);
+            color: var(--wg-danger);
+        }
+    }
+
+    .btn-ghost-sm {
+        border: 1px solid var(--wg-line-strong);
+        background: transparent;
+        color: var(--wg-text);
+
+        &:hover {
+            background: var(--wg-surface2);
+        }
+    }
+
+    .btn-danger-sm {
+        border: 0;
+        background: var(--wg-danger);
+        color: #fff;
+
+        &:hover:not(:disabled) {
+            filter: brightness(1.08);
+        }
+    }
+
+    .output {
+        font-size: 12px;
+
+        summary {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            list-style: none;
+            cursor: pointer;
+            color: var(--wg-muted);
+            user-select: none;
+
+            &::-webkit-details-marker {
+                display: none;
+            }
+
+            &:hover {
+                color: var(--wg-text);
+            }
+
+            :global(.chev) {
+                transition: transform 0.15s;
+            }
+        }
+
+        &[open] summary :global(.chev) {
+            transform: rotate(90deg);
+        }
+
+        pre {
+            margin: 6px 0 0;
+            max-height: 260px;
+            overflow: auto;
+            padding: 8px 10px;
+            border-radius: 6px;
+            background: var(--wg-term-bg);
+            color: var(--wg-term-fg);
+            font: 400 11.5px/1.45 var(--wg-mono);
+            white-space: pre;
+        }
+    }
+</style>

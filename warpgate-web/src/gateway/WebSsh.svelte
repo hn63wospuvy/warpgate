@@ -8,6 +8,7 @@
         Plus,
         Power,
         Settings,
+        Sparkles,
         Terminal,
         Upload,
         X,
@@ -28,6 +29,7 @@
     import ThemeToggle from 'common/shell/ThemeToggle.svelte'
     import Toaster from 'common/ui/Toaster.svelte'
     import { showToast } from 'common/ui/toast'
+    import { type AiAvailability, getAiModels } from 'gateway/lib/ai'
     import { SftpClient } from 'gateway/lib/sftp'
     import { reloadServerInfo, serverInfo } from 'gateway/lib/store'
     import { onDestroy, onMount, tick } from 'svelte'
@@ -41,6 +43,7 @@
     } from './lib/ReconnectingWebSocket.svelte'
     import { closeReasonText, type SessionPhase } from './lib/webClientSession'
     import SshTerminalTab, { THEME } from './WebSshTab.svelte'
+    import AiPanel from './web-ssh/ai/AiPanel.svelte'
     import FilesPanel from './web-ssh/FilesPanel.svelte'
     import { formatDuration, shortPath } from './web-ssh/format'
     import { TransferManager } from './web-ssh/transfers.svelte'
@@ -217,8 +220,11 @@
               ? 'drawer'
               : 'split',
     )
-    let filesOpen = $state(window.innerWidth >= 1100)
-    let mobileTab = $state<'terminal' | 'files'>('terminal')
+    // The side pane shows either the files panel or the AI assistant
+    let sideView = $state<'files' | 'ai' | null>(
+        window.innerWidth >= 1100 ? 'files' : null,
+    )
+    let mobileTab = $state<'terminal' | 'files' | 'ai'>('terminal')
     let everConnected = $state(false)
     let sftpUnavailable: string | null = $state(null)
     let sftpNoticeDismissed = $state(false)
@@ -245,7 +251,7 @@
     const filesAvailable = $derived(filesMounted && connected && sftpProbed)
     const filesVisible = $derived(
         filesAvailable &&
-            (layout === 'tab' ? mobileTab === 'files' : filesOpen),
+            (layout === 'tab' ? mobileTab === 'files' : sideView === 'files'),
     )
     const dropDir = $derived(terminalCwd ?? filesPath)
     const activeTransfers = $derived(
@@ -259,7 +265,51 @@
     })
 
     function toggleFiles() {
-        filesOpen = !filesOpen
+        sideView = sideView === 'files' ? null : 'files'
+    }
+
+    // --- AI assistant ----------------------------------------------------
+    let aiInfo = $state<AiAvailability | null>(null)
+    const aiMounted = $derived(
+        !!aiInfo?.enabled &&
+            !!aiInfo.models.length &&
+            !!sessionId &&
+            everConnected &&
+            !closed,
+    )
+    const aiVisible = $derived(
+        aiMounted &&
+            (layout === 'tab' ? mobileTab === 'ai' : sideView === 'ai'),
+    )
+
+    $effect(() => {
+        if (!aiMounted && mobileTab === 'ai') {
+            mobileTab = 'terminal'
+        }
+    })
+
+    function toggleAi() {
+        sideView = sideView === 'ai' ? null : 'ai'
+    }
+
+    async function loadAi() {
+        try {
+            aiInfo = await getAiModels()
+        } catch {
+            // AI not configured or not supported by this server
+            aiInfo = null
+        }
+    }
+
+    /** The active shell tab, for the AI assistant to run commands in */
+    function activeTerminal() {
+        const id = activeChannelId
+        const ch = id ? channels.get(id) : undefined
+        const tab = id ? tabs[id] : undefined
+        if (!ch || ch.closed || !tab) {
+            return null
+        }
+        return { access: tab.terminalAccess(), cwd: ch.cwd }
     }
 
     function hasFiles(e: DragEvent): boolean {
@@ -560,6 +610,7 @@
                 return
             }
             sessionInfo = await api.getWebSshSession({ sessionId })
+            loadAi()
         } catch (e) {
             if (await handleReauthError(e)) {
                 return
@@ -627,11 +678,24 @@
             <button
                 type="button"
                 class="bar-btn"
-                class:active={filesOpen}
-                aria-pressed={filesOpen}
+                class:active={sideView === 'files'}
+                aria-pressed={sideView === 'files'}
                 onclick={toggleFiles}
             >
                 <FolderOpen size={15} />Files
+            </button>
+        {/if}
+
+        {#if aiMounted && layout !== 'tab'}
+            <button
+                type="button"
+                class="bar-btn"
+                class:active={sideView === 'ai'}
+                aria-pressed={sideView === 'ai'}
+                title="AI assistant"
+                onclick={toggleAi}
+            >
+                <Sparkles size={15} />AI
             </button>
         {/if}
 
@@ -722,7 +786,7 @@
         {/if}
     </header>
 
-    {#if layout === 'tab' && filesAvailable}
+    {#if layout === 'tab' && (filesAvailable || aiMounted)}
         <div class="mode-tabs" role="tablist">
             <button
                 type="button"
@@ -733,18 +797,31 @@
             >
                 <Terminal size={15} />Terminal
             </button>
-            <button
-                type="button"
-                role="tab"
-                aria-selected={mobileTab === 'files'}
-                class:active={mobileTab === 'files'}
-                onclick={() => (mobileTab = 'files')}
-            >
-                <FolderOpen size={15} />Files
-                {#if activeTransfers}
-                    <span class="badge-count">{activeTransfers}</span>
-                {/if}
-            </button>
+            {#if filesAvailable}
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mobileTab === 'files'}
+                    class:active={mobileTab === 'files'}
+                    onclick={() => (mobileTab = 'files')}
+                >
+                    <FolderOpen size={15} />Files
+                    {#if activeTransfers}
+                        <span class="badge-count">{activeTransfers}</span>
+                    {/if}
+                </button>
+            {/if}
+            {#if aiMounted}
+                <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mobileTab === 'ai'}
+                    class:active={mobileTab === 'ai'}
+                    onclick={() => (mobileTab = 'ai')}
+                >
+                    <Sparkles size={15} />AI
+                </button>
+            {/if}
         </div>
     {/if}
 
@@ -932,7 +1009,7 @@
 
         {#if filesMounted && sftp}
             <aside
-                class="files-pane"
+                class="side-pane files-pane"
                 class:open={filesVisible}
                 inert={!filesVisible}
                 aria-label="Files"
@@ -942,7 +1019,7 @@
                     transfers={getTransfers(sftp)}
                     {terminalCwd}
                     closable={layout === 'drawer'}
-                    onClose={() => (filesOpen = false)}
+                    onClose={() => (sideView = null)}
                     onUnavailable={message => {
                         sftpUnavailable = message
                         showToast(message)
@@ -950,6 +1027,26 @@
                     onSettled={() => (sftpProbed = true)}
                     bind:path={filesPath}
                     bind:home={filesHome}
+                />
+            </aside>
+        {/if}
+
+        {#if aiMounted && aiInfo && sessionId}
+            <aside
+                class="side-pane ai-pane"
+                class:open={aiVisible}
+                inert={!aiVisible}
+                aria-label="AI assistant"
+            >
+                <AiPanel
+                    availability={aiInfo}
+                    {sessionId}
+                    targetName={sessionInfo?.targetName ?? null}
+                    getTerminal={activeTerminal}
+                    {connected}
+                    visible={aiVisible}
+                    closable={layout === 'drawer'}
+                    onClose={() => (sideView = null)}
                 />
             </aside>
         {/if}
@@ -1411,7 +1508,7 @@
         }
     }
 
-    .files-pane {
+    .side-pane {
         display: flex;
         flex-direction: column;
         min-height: 0;
@@ -1419,7 +1516,7 @@
         color: var(--wg-text);
     }
 
-    .layout-split .files-pane {
+    .layout-split .side-pane {
         flex: none;
         width: 0;
         overflow: hidden;
@@ -1430,9 +1527,13 @@
             width: 380px;
             border-left-width: 1px;
         }
+
+        &.ai-pane.open {
+            width: 420px;
+        }
     }
 
-    .layout-drawer .files-pane {
+    .layout-drawer .side-pane {
         position: absolute;
         top: 12px;
         right: 12px;
@@ -1457,8 +1558,8 @@
         }
     }
 
-    // Files cover the terminal instead of hiding it, so xterm keeps its size
-    .layout-tab .files-pane {
+    // Side panels cover the terminal instead of hiding it, so xterm keeps its size
+    .layout-tab .side-pane {
         position: absolute;
         inset: 0;
         z-index: 5;
