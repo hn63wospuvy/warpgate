@@ -10,7 +10,11 @@
 #![allow(clippy::unwrap_used, clippy::indexing_slicing, clippy::panic)]
 
 use warpgate_common::{Secret, SecretError, SecretRef, SecretResolver};
-use warpgate_web_db::conn::{DbConnection, DbTarget};
+use warpgate_web_db::classify::{Dialect, analyze};
+use warpgate_web_db::conn::{
+    DbConnection, DbTarget, ELLIPSIS, MAX_CELL_BYTES, ReadOnlyRun, StatementOutput,
+};
+use warpgate_web_db::redact::redact_secrets;
 use warpgate_web_db::types::{DbCell, DbColumnKey, DbTableKind};
 
 struct NoBackend;
@@ -388,4 +392,359 @@ async fn mysql_verified_tls_rejects_a_self_signed_server() {
     .unwrap();
     let conn = DbConnection::connect(&unverified, Some("shop"), &NoBackend).await;
     assert!(conn.is_ok());
+}
+
+fn rows_of(run: ReadOnlyRun) -> StatementOutput {
+    match run {
+        ReadOnlyRun::Done(output) => output,
+        ReadOnlyRun::WouldWrite => panic!("unexpectedly refused as a write"),
+    }
+}
+
+fn would_write(run: Result<ReadOnlyRun, sqlx::Error>) -> bool {
+    matches!(run.unwrap(), ReadOnlyRun::WouldWrite)
+}
+
+#[tokio::test]
+async fn postgres_read_only_guard() {
+    let Some(target) = target_from_env(
+        "WARPGATE_WEB_DB_TEST_PG",
+        "postgres",
+        r#"{"mode": "preferred", "verify": false}"#,
+    ) else {
+        return;
+    };
+    let mut conn = DbConnection::connect(&target, Some("postgres"), &NoBackend)
+        .await
+        .unwrap();
+    let pg = |sql: &str| analyze(sql, Dialect::Postgres).unwrap().read_only;
+
+    for sql in [
+        "DROP FUNCTION IF EXISTS wg_bump()",
+        "DROP TABLE IF EXISTS wg_counter",
+        "DROP SEQUENCE IF EXISTS wg_seq",
+        "CREATE TABLE wg_counter (n int)",
+        "INSERT INTO wg_counter VALUES (0)",
+        "CREATE SEQUENCE wg_seq",
+        "CREATE FUNCTION wg_bump() RETURNS int LANGUAGE sql AS \
+         $$ UPDATE wg_counter SET n = n + 1 RETURNING n $$",
+    ] {
+        conn.run(sql, 10, false).await.unwrap();
+    }
+
+    // The classifier: side-effecting built-ins need a confirmation
+    assert!(!pg("SELECT pg_terminate_backend(pg_backend_pid())"));
+    assert!(!pg("SELECT pg_catalog.pg_terminate_backend(1)"));
+    assert!(!pg("SELECT nextval('wg_seq')"));
+    // ...and the read-only transaction backs it up for nextval
+    assert!(would_write(
+        conn.run_read_only("SELECT nextval('wg_seq')", 10).await
+    ));
+
+    // A plain read returns its rows through the guard
+    let out = rows_of(
+        conn.run_read_only("SELECT n, 'x' AS s FROM wg_counter", 10)
+            .await
+            .unwrap(),
+    );
+    assert!(out.read_only_enforced);
+    assert_eq!(out.rows, vec![vec![cell("0"), cell("x")]]);
+    let out = rows_of(
+        conn.run_read_only("SELECT * FROM wg_counter WHERE false", 10)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(out.columns.unwrap().len(), 1);
+    let out = rows_of(
+        conn.run_read_only("SHOW statement_timeout", 10)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(out.rows, vec![vec![cell("30s")]]);
+    let out = rows_of(
+        conn.run_read_only("EXPLAIN SELECT * FROM wg_counter", 10)
+            .await
+            .unwrap(),
+    );
+    assert!(!out.rows.is_empty());
+
+    // A function that writes looks read-only to the classifier but is refused
+    assert!(pg("SELECT wg_bump()"));
+    assert!(would_write(
+        conn.run_read_only("SELECT wg_bump()", 10).await
+    ));
+    // nothing changed, and the session is writable again afterwards
+    let counter = conn
+        .run("SELECT n FROM wg_counter", 10, true)
+        .await
+        .unwrap();
+    assert_eq!(counter.rows, vec![vec![cell("0")]]);
+    let mode = conn
+        .run("SHOW default_transaction_read_only", 10, true)
+        .await
+        .unwrap();
+    assert_eq!(mode.rows, vec![vec![cell("off")]]);
+    // confirmed, it runs normally
+    let bumped = conn.run("SELECT wg_bump()", 10, false).await.unwrap();
+    assert_eq!(bumped.rows, vec![vec![cell("1")]]);
+
+    // An error inside the guard is the statement's own and the mode is restored
+    let error = conn.run_read_only("SELECT * FROM nope", 10).await;
+    assert!(matches!(error, Err(sqlx::Error::Database(_))));
+    let mode = conn
+        .run("SHOW default_transaction_read_only", 10, true)
+        .await
+        .unwrap();
+    assert_eq!(mode.rows, vec![vec![cell("off")]]);
+
+    // A transaction the user opened is left alone: not committed, not rolled
+    // back, and the guard doesn't apply inside it
+    conn.run("BEGIN", 10, false).await.unwrap();
+    conn.run("UPDATE wg_counter SET n = 100", 10, false)
+        .await
+        .unwrap();
+    let inside = rows_of(
+        conn.run_read_only("SELECT n FROM wg_counter", 10)
+            .await
+            .unwrap(),
+    );
+    assert!(!inside.read_only_enforced);
+    assert_eq!(inside.rows, vec![vec![cell("100")]]);
+    conn.run("ROLLBACK", 10, false).await.unwrap();
+    let counter = conn
+        .run("SELECT n FROM wg_counter", 10, true)
+        .await
+        .unwrap();
+    assert_eq!(counter.rows, vec![vec![cell("1")]]);
+
+    // ...including a failed one
+    conn.run("BEGIN", 10, false).await.unwrap();
+    assert!(conn.run("SELECT 1/0", 10, true).await.is_err());
+    let failed = conn.run_read_only("SELECT 1", 10).await;
+    assert!(matches!(failed, Err(sqlx::Error::Database(_))));
+    conn.run("ROLLBACK", 10, false).await.unwrap();
+
+    // A session already set to read-only by the user stays that way
+    conn.run("SET default_transaction_read_only = on", 10, false)
+        .await
+        .unwrap();
+    let out = rows_of(conn.run_read_only("SELECT 1", 10).await.unwrap());
+    assert!(out.read_only_enforced);
+    let mode = conn
+        .run("SHOW default_transaction_read_only", 10, true)
+        .await
+        .unwrap();
+    assert_eq!(mode.rows, vec![vec![cell("on")]]);
+    conn.run("SET default_transaction_read_only = off", 10, false)
+        .await
+        .unwrap();
+
+    for sql in [
+        "DROP FUNCTION wg_bump()",
+        "DROP TABLE wg_counter",
+        "DROP SEQUENCE wg_seq",
+    ] {
+        conn.run(sql, 10, false).await.unwrap();
+    }
+    conn.close().await;
+}
+
+#[tokio::test]
+async fn mysql_read_only_guard() {
+    let Some(target) = target_from_env(
+        "WARPGATE_WEB_DB_TEST_MYSQL",
+        "mysql",
+        r#"{"mode": "preferred", "verify": false}"#,
+    ) else {
+        return;
+    };
+    let mut conn = DbConnection::connect(&target, Some("shop"), &NoBackend)
+        .await
+        .unwrap();
+    let my = |sql: &str| analyze(sql, Dialect::MySql).unwrap().read_only;
+
+    for sql in [
+        "DROP FUNCTION IF EXISTS wg_bump",
+        "DROP TABLE IF EXISTS wg_counter",
+        "CREATE TABLE wg_counter (n INT) ENGINE=InnoDB",
+        "INSERT INTO wg_counter VALUES (0)",
+        "CREATE FUNCTION wg_bump() RETURNS INT DETERMINISTIC MODIFIES SQL DATA \
+         BEGIN UPDATE wg_counter SET n = n + 1; RETURN (SELECT n FROM wg_counter); END",
+    ] {
+        conn.run(sql, 10, false).await.unwrap();
+    }
+
+    assert!(!my("SELECT GET_LOCK('x', 1)"));
+    assert!(!my("SELECT SLEEP(1)"));
+    assert!(!my("SELECT LOAD_FILE('/etc/passwd')"));
+
+    let out = rows_of(
+        conn.run_read_only("SELECT n, 'x' AS s FROM wg_counter", 10)
+            .await
+            .unwrap(),
+    );
+    assert!(out.read_only_enforced);
+    assert_eq!(out.rows, vec![vec![cell("0"), cell("x")]]);
+
+    assert!(my("SELECT wg_bump()"));
+    assert!(would_write(
+        conn.run_read_only("SELECT wg_bump()", 10).await
+    ));
+    let counter = conn
+        .run("SELECT n FROM wg_counter", 10, true)
+        .await
+        .unwrap();
+    assert_eq!(counter.rows, vec![vec![cell("0")]]);
+    let mode = conn
+        .run("SELECT @@SESSION.transaction_read_only", 10, true)
+        .await
+        .unwrap();
+    assert_eq!(mode.rows, vec![vec![cell("0")]]);
+    let bumped = conn.run("SELECT wg_bump()", 10, false).await.unwrap();
+    assert_eq!(bumped.rows, vec![vec![cell("1")]]);
+
+    // A transaction the user opened is not committed by the guard
+    conn.run("START TRANSACTION", 10, false).await.unwrap();
+    conn.run("UPDATE wg_counter SET n = 100", 10, false)
+        .await
+        .unwrap();
+    let inside = rows_of(
+        conn.run_read_only("SELECT n FROM wg_counter", 10)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(inside.rows, vec![vec![cell("100")]]);
+    conn.run("ROLLBACK", 10, false).await.unwrap();
+    let counter = conn
+        .run("SELECT n FROM wg_counter", 10, true)
+        .await
+        .unwrap();
+    assert_eq!(counter.rows, vec![vec![cell("1")]]);
+
+    // With autocommit off the guard stays out of the way
+    conn.run("SET autocommit = 0", 10, false).await.unwrap();
+    let out = rows_of(conn.run_read_only("SELECT 1", 10).await.unwrap());
+    assert!(!out.read_only_enforced);
+    conn.run("UPDATE wg_counter SET n = 5", 10, false)
+        .await
+        .unwrap();
+    conn.run("COMMIT", 10, false).await.unwrap();
+    conn.run("SET autocommit = 1", 10, false).await.unwrap();
+    let counter = conn
+        .run("SELECT n FROM wg_counter", 10, true)
+        .await
+        .unwrap();
+    assert_eq!(counter.rows, vec![vec![cell("5")]]);
+
+    for sql in ["DROP FUNCTION wg_bump", "DROP TABLE wg_counter"] {
+        conn.run(sql, 10, false).await.unwrap();
+    }
+    conn.close().await;
+}
+
+#[tokio::test]
+async fn postgres_cell_and_result_caps() {
+    let Some(target) = target_from_env(
+        "WARPGATE_WEB_DB_TEST_PG",
+        "postgres",
+        r#"{"mode": "preferred", "verify": false}"#,
+    ) else {
+        return;
+    };
+    let mut conn = DbConnection::connect(&target, Some("postgres"), &NoBackend)
+        .await
+        .unwrap();
+
+    let out = conn
+        .run(
+            "SELECT repeat('x', 100000) AS long, 'short' AS short, \
+             decode(repeat('ab', 100000), 'hex') AS bin",
+            10,
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(out.cells_truncated);
+    assert!(!out.truncated);
+    let row = &out.rows[0];
+    let long = row[0].0.as_deref().unwrap();
+    assert_eq!(long.len(), MAX_CELL_BYTES + ELLIPSIS.len_utf8());
+    assert!(long.ends_with(ELLIPSIS));
+    assert_eq!(row[1], cell("short"));
+    let bin = row[2].0.as_deref().unwrap();
+    assert!(bin.starts_with("\\xabab"));
+    assert!(bin.ends_with(ELLIPSIS));
+    assert!(bin.len() <= MAX_CELL_BYTES + ELLIPSIS.len_utf8());
+
+    let small = conn.run("SELECT 'a'", 10, true).await.unwrap();
+    assert!(!small.cells_truncated);
+
+    // ~60 KB rows: the result stops around 8 MiB, short of max_rows
+    let big = conn
+        .run(
+            "SELECT i, repeat('y', 60000) FROM generate_series(1, 1000) i",
+            5000,
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(big.truncated);
+    assert!(!big.cells_truncated);
+    let n = big.rows.len();
+    assert!((100..200).contains(&n), "{n} rows");
+    // and the connection is fine afterwards
+    let after = conn.run("SELECT 1", 10, true).await.unwrap();
+    assert_eq!(after.rows, vec![vec![cell("1")]]);
+    conn.close().await;
+}
+
+#[tokio::test]
+async fn mysql_cell_caps_and_redaction() {
+    let Some(target) = target_from_env(
+        "WARPGATE_WEB_DB_TEST_MYSQL",
+        "mysql",
+        r#"{"mode": "preferred", "verify": false}"#,
+    ) else {
+        return;
+    };
+    let mut conn = DbConnection::connect(&target, Some("shop"), &NoBackend)
+        .await
+        .unwrap();
+
+    let out = conn
+        .run(
+            "SELECT REPEAT('x', 100000) AS t, UNHEX(REPEAT('ab', 100000)) AS b",
+            10,
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(out.cells_truncated);
+    let t = out.rows[0][0].0.as_deref().unwrap();
+    assert_eq!(t.len(), MAX_CELL_BYTES + ELLIPSIS.len_utf8());
+    let b = out.rows[0][1].0.as_deref().unwrap();
+    assert!(b.starts_with("\\xabab") && b.ends_with(ELLIPSIS));
+
+    // A server error that quotes the password is scrubbed for the log
+    let sql = "CREATE USER wg_u IDENTIFIED BYE 'hunter2secret'";
+    let redacted = redact_secrets(sql, Dialect::MySql);
+    assert_eq!(redacted.text, "CREATE USER wg_u IDENTIFIED BYE '***'");
+    let error = conn.run(sql, 10, false).await.err().unwrap();
+    let message = warpgate_web_db::conn::describe_sql_error(&error);
+    assert!(message.contains("hunter2secret"), "{message}");
+    assert!(!redacted.scrub(&message).contains("hunter2secret"));
+
+    // and a real one runs while its log line doesn't carry the password
+    let sql = "CREATE USER wg_u IDENTIFIED BY 'hunter2secret'";
+    conn.run("DROP USER IF EXISTS wg_u", 10, false)
+        .await
+        .unwrap();
+    conn.run(sql, 10, false).await.unwrap();
+    assert!(
+        !redact_secrets(sql, Dialect::MySql)
+            .text
+            .contains("hunter2secret")
+    );
+    conn.run("DROP USER wg_u", 10, false).await.unwrap();
+    conn.close().await;
 }

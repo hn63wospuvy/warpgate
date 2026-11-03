@@ -2819,6 +2819,7 @@
           "columns",
           "rows",
           "truncated",
+          "cells_truncated",
           "elapsed_ms"
         ],
         "properties": {
@@ -2843,7 +2844,12 @@
             }
           },
           "truncated": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Rows were left out (`max_rows` reached, or the result grew past ~8 MiB)"
+          },
+          "cells_truncated": {
+            "type": "boolean",
+            "description": "Some values were cut at 64 KiB of text (and end with `…`)"
           },
           "rows_affected": {
             "type": "integer",
@@ -2854,7 +2860,8 @@
             "format": "uint64"
           },
           "message": {
-            "type": "string"
+            "type": "string",
+            "description": "The error, or a notice next to rows / `ok` (e.g. that the connection\nwas reset and session state lost)"
           }
         }
       },

@@ -14,7 +14,7 @@ pub enum WebDbError {
     ApprovalRefused,
     #[error("The session approval timed out")]
     ApprovalExpired,
-    #[error("The statement did not finish in time; the database connection was reset")]
+    #[error("The statement did not finish in time")]
     Timeout,
     #[error("The session was closed")]
     Closed,

@@ -48,10 +48,15 @@ export interface DbResultColumn {
 export interface DbQueryResult {
     kind: 'rows' | 'ok' | 'needs_confirmation' | 'error'
     columns: DbResultColumn[]
+    /** Values as text; binary as hex (`\x…`) */
     rows: (string | null)[][]
+    /** Rows were left out (row limit, or the result grew past ~8 MiB) */
     truncated: boolean
+    /** Some values were cut at 64 KiB and end with `…` */
+    cells_truncated: boolean
     rows_affected: number | null
     elapsed_ms: number
+    /** The error; next to rows / `ok`, a notice (e.g. the connection was reset) */
     message: string | null
 }
 
@@ -90,6 +95,7 @@ export function errorResult(message: string, elapsedMs = 0): DbQueryResult {
         columns: [],
         rows: [],
         truncated: false,
+        cells_truncated: false,
         rows_affected: null,
         elapsed_ms: elapsedMs,
         message,
