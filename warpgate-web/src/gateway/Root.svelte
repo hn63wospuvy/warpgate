@@ -12,6 +12,12 @@
         '/web-ssh/:sessionId': wrap({
             asyncComponent: () => import('./WebSsh.svelte'),
         }),
+        '/web-db/start/:targetId': wrap({
+            asyncComponent: () => import('./WebDb.svelte'),
+        }),
+        '/web-db/:sessionId': wrap({
+            asyncComponent: () => import('./WebDb.svelte'),
+        }),
         '/web-desktop/start/:targetId': wrap({
             asyncComponent: () => import('./WebDesktop.svelte'),
         }),
