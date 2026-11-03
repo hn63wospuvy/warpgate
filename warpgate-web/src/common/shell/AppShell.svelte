@@ -289,6 +289,10 @@
         padding: 16px 12px;
         overflow: auto;
 
+        > * {
+            flex-shrink: 0;
+        }
+
         &.mobile {
             position: fixed;
             left: 0;
