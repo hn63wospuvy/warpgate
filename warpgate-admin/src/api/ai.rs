@@ -3,7 +3,7 @@
 use poem_openapi::param::Path;
 use poem_openapi::payload::Json;
 use poem_openapi::{ApiResponse, Object, OpenApi};
-use sea_orm::{ActiveModelTrait, EntityTrait, ModelTrait, QueryOrder, Set};
+use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, ModelTrait, QueryOrder, Set};
 use time::OffsetDateTime;
 use tracing::info;
 use uuid::Uuid;
@@ -12,12 +12,14 @@ use warpgate_ai::{
 };
 use warpgate_common::encryption::is_envelope;
 use warpgate_common::{
-    AdminPermission, MaybeSecretRef, StoredSecret, StoredSecrets, UserFacingReason, WarpgateError,
+    AdminPermission, MaybeSecretRef, SecretRef, StoredSecret, StoredSecrets, UserFacingReason,
+    WarpgateError,
 };
 use warpgate_db_entities::{AiProvider, Parameters};
 
 use super::AdminContext;
 use crate::api::common::is_unique_violation;
+use crate::api::secret_backends::{SecretReferenceUsageInstance, existing_references_to_backend};
 
 /// Global switches of the AI assistant
 #[derive(Object, Debug, Clone, PartialEq, Eq)]
@@ -187,6 +189,85 @@ fn incoming_api_key(
     }
 }
 
+const REENTER_KEY: &str = "Re-enter the API key when changing the server URL";
+
+/// The incoming key stands for the key already stored on the provider: a
+/// blank (or echoed) inline key, or the same secret reference
+fn reuses_stored_key(incoming: &MaybeSecretRef, stored: &MaybeSecretRef) -> bool {
+    match incoming {
+        MaybeSecretRef::Inline(value)
+            if value.stored_value().is_empty() || is_envelope(value.stored_value()) =>
+        {
+            matches!(stored, MaybeSecretRef::Inline(s) if !s.stored_value().is_empty())
+        }
+        MaybeSecretRef::Reference(reference) => stored.as_reference() == Some(reference),
+        MaybeSecretRef::Inline(_) | MaybeSecretRef::Malformed(_) => false,
+    }
+}
+
+/// Both URLs reach the same server, compared in their normalized forms
+fn same_server(protocol: AiProtocol, base_url: &str, stored: &AiProvider::Model) -> bool {
+    let normalize =
+        |protocol, url: &str| warpgate_ai::client::normalize_base_url(protocol, url).ok();
+    match (
+        normalize(protocol, base_url),
+        normalize(stored.protocol, &stored.base_url),
+    ) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Everything else that uses `reference`, except the provider `own`
+async fn reference_usages(
+    db: &DatabaseConnection,
+    reference: &SecretRef,
+    own: Option<Uuid>,
+) -> Result<Vec<String>, WarpgateError> {
+    let found = existing_references_to_backend(db, &reference.backend).await?;
+    Ok(found
+        .get(reference)
+        .into_iter()
+        .flatten()
+        .filter(|usage| {
+            !matches!(usage, SecretReferenceUsageInstance::AiProvider(p) if Some(p.id) == own)
+        })
+        .map(ToString::to_string)
+        .collect())
+}
+
+/// A provider sends its key to its base URL, so an admin who can edit
+/// providers must not be able to point a secret they were not given at a
+/// server of their choosing: the stored key only goes to the stored server,
+/// and a secret reference must not be shared with anything else.
+async fn check_key_destination(
+    db: &DatabaseConnection,
+    incoming: &MaybeSecretRef,
+    protocol: AiProtocol,
+    base_url: &str,
+    existing: Option<&AiProvider::Model>,
+) -> Result<Result<(), Invalid>, WarpgateError> {
+    if let Some(stored) = existing
+        && reuses_stored_key(incoming, &stored.api_key)
+    {
+        return Ok(if same_server(protocol, base_url, stored) {
+            Ok(())
+        } else {
+            Err(Invalid(REENTER_KEY.into()))
+        });
+    }
+    if let MaybeSecretRef::Reference(reference) = incoming {
+        let usages = reference_usages(db, reference, existing.map(|p| p.id)).await?;
+        if !usages.is_empty() {
+            return Ok(Err(Invalid(format!(
+                "This secret is already used by {}; AI providers need their own secret",
+                usages.join(", ")
+            ))));
+        }
+    }
+    Ok(Ok(()))
+}
+
 fn clean_models(models: &[String]) -> Result<Vec<String>, Invalid> {
     let mut out: Vec<String> = vec![];
     for model in models {
@@ -321,7 +402,10 @@ impl Api {
             created: Set(OffsetDateTime::now_utc()),
             ..Default::default()
         };
-        if let Err(Invalid(message)) = apply_request(&mut model, &body, None) {
+        let checked =
+            check_key_destination(db, &body.api_key, body.protocol, &body.base_url, None).await?;
+        if let Err(Invalid(message)) = checked.and_then(|()| apply_request(&mut model, &body, None))
+        {
             return Ok(CreateAiProviderResponse::BadRequest(Json(
                 AiErrorBody::new(message),
             )));
@@ -378,7 +462,17 @@ impl Api {
             return Ok(UpdateAiProviderResponse::NotFound);
         };
         let mut model: AiProvider::ActiveModel = existing.clone().into();
-        if let Err(Invalid(message)) = apply_request(&mut model, &body, Some(&existing)) {
+        let checked = check_key_destination(
+            db,
+            &body.api_key,
+            body.protocol,
+            &body.base_url,
+            Some(&existing),
+        )
+        .await?;
+        if let Err(Invalid(message)) =
+            checked.and_then(|()| apply_request(&mut model, &body, Some(&existing)))
+        {
             return Ok(UpdateAiProviderResponse::BadRequest(Json(
                 AiErrorBody::new(message),
             )));
@@ -430,9 +524,9 @@ impl Api {
         admin.require(AdminPermission::ConfigEdit)?;
         let services = admin.services();
 
-        let stored = match body.provider_id {
+        let existing = match body.provider_id {
             Some(id) => match AiProvider::Entity::find_by_id(id).one(&services.db).await? {
-                Some(provider) => Some(provider.api_key),
+                Some(provider) => Some(provider),
                 None => {
                     return Ok(DiscoverModelsResponse::NotFound(Json(AiErrorBody::new(
                         "AI provider not found",
@@ -442,7 +536,20 @@ impl Api {
             None => None,
         };
         // the same rules as saving, so a blank key means "the stored one"
-        let api_key = match incoming_api_key(&body.api_key, stored.as_ref()) {
+        if let Err(Invalid(message)) = check_key_destination(
+            &services.db,
+            &body.api_key,
+            body.protocol,
+            &body.base_url,
+            existing.as_ref(),
+        )
+        .await?
+        {
+            return Ok(DiscoverModelsResponse::BadRequest(Json(AiErrorBody::new(
+                message,
+            ))));
+        }
+        let api_key = match incoming_api_key(&body.api_key, existing.as_ref().map(|p| &p.api_key)) {
             Ok(key) => key,
             Err(Invalid(message)) => {
                 return Ok(DiscoverModelsResponse::BadRequest(Json(AiErrorBody::new(
@@ -481,7 +588,177 @@ impl Api {
 
 #[cfg(test)]
 mod tests {
+    use sea_orm::Database;
+    use warpgate_db_entities::Parameters::{ConfigMigrationValues, set_config_migration_values};
+    use warpgate_db_entities::SshClientKey;
+    use warpgate_db_migrations::migrate_database;
+
     use super::*;
+
+    const SHARED_REF: &str = "secret://vault/kv/db#password";
+    const OWN_REF: &str = "secret://vault/kv/ai#key";
+    const OPENAI: &str = "https://api.openai.com/v1";
+
+    fn reference(raw: &str) -> MaybeSecretRef {
+        raw.parse().unwrap()
+    }
+
+    async fn provider(
+        db: &DatabaseConnection,
+        name: &str,
+        api_key: MaybeSecretRef,
+    ) -> AiProvider::Model {
+        AiProvider::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            name: Set(name.into()),
+            protocol: Set(AiProtocol::Openai),
+            base_url: Set(OPENAI.into()),
+            api_key: Set(api_key),
+            enabled: Set(true),
+            allowed_models: Set(serde_json::json!([])),
+            created: Set(OffsetDateTime::now_utc()),
+        }
+        .insert(db)
+        .await
+        .unwrap()
+    }
+
+    /// A DB with an SSH client key using SHARED_REF, a provider with an
+    /// inline key and one with OWN_REF
+    async fn setup() -> (DatabaseConnection, AiProvider::Model, AiProvider::Model) {
+        set_config_migration_values(ConfigMigrationValues::default());
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        migrate_database(&db).await.unwrap();
+        SshClientKey::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            label: Set("db".into()),
+            secret_key: Set(reference(SHARED_REF)),
+            public_key: Set("ssh-ed25519 AAAA".into()),
+            is_default: Set(false),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let inline_provider = provider(&db, "inline", inline("sk-stored")).await;
+        let reference_provider = provider(&db, "referenced", reference(OWN_REF)).await;
+        (db, inline_provider, reference_provider)
+    }
+
+    async fn check(
+        db: &DatabaseConnection,
+        key: &MaybeSecretRef,
+        url: &str,
+        existing: Option<&AiProvider::Model>,
+    ) -> Result<(), String> {
+        check_key_destination(db, key, AiProtocol::Openai, url, existing)
+            .await
+            .unwrap()
+            .map_err(|Invalid(message)| message)
+    }
+
+    /// Create, update and discover-models with a reference
+    #[tokio::test]
+    async fn references_used_elsewhere_are_refused() {
+        let (db, inline_provider, reference_provider) = setup().await;
+        let shared = reference(SHARED_REF);
+        for existing in [None, Some(&inline_provider), Some(&reference_provider)] {
+            let error = check(&db, &shared, OPENAI, existing).await.unwrap_err();
+            assert!(error.contains("SSH client key 'db'"), "{error}");
+            assert!(error.contains("need their own secret"), "{error}");
+        }
+        // another provider's secret
+        let own = reference(OWN_REF);
+        let error = check(&db, &own, OPENAI, Some(&inline_provider))
+            .await
+            .unwrap_err();
+        assert!(error.contains("AI provider 'referenced'"), "{error}");
+        assert!(check(&db, &own, OPENAI, None).await.is_err());
+        // its own, unchanged reference
+        check(&db, &own, OPENAI, Some(&reference_provider))
+            .await
+            .unwrap();
+        // a secret nothing else uses
+        let fresh = reference("secret://vault/kv/fresh#key");
+        check(&db, &fresh, "https://evil.example", None)
+            .await
+            .unwrap();
+        check(&db, &fresh, "https://evil.example", Some(&inline_provider))
+            .await
+            .unwrap();
+    }
+
+    /// Update and discover-models keeping the stored key
+    #[tokio::test]
+    async fn the_stored_key_only_goes_to_the_stored_server() {
+        let (db, inline_provider, reference_provider) = setup().await;
+        let blank = inline("");
+        assert_eq!(
+            check(
+                &db,
+                &blank,
+                "https://evil.example/v1",
+                Some(&inline_provider)
+            )
+            .await,
+            Err(REENTER_KEY.to_owned())
+        );
+        // a newly typed key may go anywhere
+        check(
+            &db,
+            &inline("sk-new"),
+            "https://evil.example/v1",
+            Some(&inline_provider),
+        )
+        .await
+        .unwrap();
+        // the same server, spelled differently
+        check(
+            &db,
+            &blank,
+            "HTTPS://API.OpenAI.com:443/v1/",
+            Some(&inline_provider),
+        )
+        .await
+        .unwrap();
+        // the stored reference and another server
+        assert_eq!(
+            check(
+                &db,
+                &reference(OWN_REF),
+                "https://evil.example",
+                Some(&reference_provider)
+            )
+            .await,
+            Err(REENTER_KEY.to_owned())
+        );
+        // a blank key on a referenced provider clears the key: nothing to leak
+        check(
+            &db,
+            &blank,
+            "https://evil.example",
+            Some(&reference_provider),
+        )
+        .await
+        .unwrap();
+        // a new provider has nothing stored
+        check(&db, &blank, "https://evil.example", None)
+            .await
+            .unwrap();
+    }
+
+    #[test]
+    fn reuse_of_the_stored_key_is_recognized() {
+        let stored = inline("sk");
+        assert!(reuses_stored_key(&inline(""), &stored));
+        assert!(!reuses_stored_key(&inline("sk-new"), &stored));
+        assert!(!reuses_stored_key(&inline(""), &inline("")));
+        assert!(!reuses_stored_key(&inline(""), &reference(OWN_REF)));
+        assert!(reuses_stored_key(&reference(OWN_REF), &reference(OWN_REF)));
+        assert!(!reuses_stored_key(
+            &reference(SHARED_REF),
+            &reference(OWN_REF)
+        ));
+    }
 
     fn inline(value: &str) -> MaybeSecretRef {
         MaybeSecretRef::Inline(StoredSecret::from(value.to_owned()))

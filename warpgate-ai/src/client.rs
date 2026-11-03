@@ -76,7 +76,9 @@ pub struct Completion {
     pub usage: AiUsage,
 }
 
-/// Trims whitespace and trailing slashes and checks that the URL is http(s)
+/// Trims whitespace and trailing slashes, lowercases the scheme and host,
+/// drops a default port and checks that the URL is http(s). Two URLs reach the
+/// same server exactly when their normalized forms are equal.
 pub fn normalize_base_url(protocol: AiProtocol, base_url: &str) -> Result<String, ProviderError> {
     let mut base = base_url.trim().trim_end_matches('/').to_owned();
     if protocol == AiProtocol::Anthropic
@@ -104,7 +106,7 @@ pub fn normalize_base_url(protocol: AiProtocol, base_url: &str) -> Result<String
             "put credentials in the API key, not the URL".into(),
         ));
     }
-    Ok(base)
+    Ok(parsed.as_str().trim_end_matches('/').to_owned())
 }
 
 fn error_chain(error: &dyn std::error::Error) -> String {
@@ -663,6 +665,14 @@ mod tests {
         assert_eq!(
             normalize_base_url(AiProtocol::Openai, "http://localhost:11434/v1").unwrap(),
             "http://localhost:11434/v1"
+        );
+        assert_eq!(
+            normalize_base_url(AiProtocol::Openai, "HTTPS://API.OpenAI.com:443/v1//").unwrap(),
+            "https://api.openai.com/v1"
+        );
+        assert_eq!(
+            normalize_base_url(AiProtocol::Anthropic, "https://API.anthropic.com").unwrap(),
+            normalize_base_url(AiProtocol::Anthropic, "https://api.anthropic.com/v1/").unwrap(),
         );
         for bad in [
             "",

@@ -274,7 +274,7 @@ fn update_active_model(
     Ok(())
 }
 
-async fn existing_references_to_backend(
+pub async fn existing_references_to_backend(
     db: &DatabaseConnection,
     backend_name: &str,
 ) -> Result<HashMap<SecretRef, Vec<SecretReferenceUsageInstance>>, WarpgateError> {

@@ -19,7 +19,7 @@
     } from 'admin/lib/api'
     import { api } from 'admin/lib/api'
     import { stringifyError } from 'common/errors'
-    import SecretRefInput from 'common/SecretRefInput.svelte'
+    import SecretRefInput, { isSecretRef } from 'common/SecretRefInput.svelte'
     import { SvelteSet } from 'svelte/reactivity'
     import Segmented from '../ui/Segmented.svelte'
 
@@ -124,7 +124,42 @@
         }
     }
 
+    const REENTER_KEY = 'Re-enter the API key when changing the server URL.'
+
+    // Mirrors the server's normalization: scheme and host lowercased, no
+    // default port, no trailing slash, no /v1 for Anthropic
+    function normalizeUrl(p: AiProtocol, url: string): string {
+        let base = url.trim().replace(/\/+$/, '')
+        if (p === 'anthropic') {
+            base = base.replace(/\/v1$/, '')
+        }
+        try {
+            return new URL(base).href.replace(/\/+$/, '')
+        } catch {
+            return base
+        }
+    }
+
+    const urlChanged = $derived(
+        !!instance &&
+            normalizeUrl(protocol, baseUrl) !==
+                normalizeUrl(instance.protocol, instance.baseUrl),
+    )
+    // The request would reuse the stored key: a blank inline key, or the
+    // stored reference. The server only sends that key to the stored URL.
+    const keyReused = $derived(
+        !!instance &&
+            (apiKey === ''
+                ? !isSecretRef(instance.apiKey)
+                : apiKey === instance.apiKey && isSecretRef(apiKey)),
+    )
+    const keyRequired = $derived(urlChanged && keyReused)
+
     async function loadModels() {
+        if (keyRequired) {
+            modelsError = REENTER_KEY
+            return
+        }
         loadingModels = true
         modelsError = undefined
         try {
@@ -146,6 +181,10 @@
 
     // Native validation gates submit, so this only runs with a valid form.
     async function _save() {
+        if (keyRequired) {
+            saveError = REENTER_KEY
+            return
+        }
         saving = true
         saveError = undefined
         try {
@@ -241,7 +280,11 @@
                           }
                         : undefined}
                 />
-                {#if instance}
+                {#if keyRequired}
+                    <div class="form-text key-hint key-required" role="alert">
+                        The server URL changed. {REENTER_KEY}
+                    </div>
+                {:else if instance && !urlChanged}
                     <div class="form-text key-hint">
                         Leave blank to keep the stored key.
                     </div>
@@ -259,7 +302,7 @@
                     <button
                         type="button"
                         class="btn btn-secondary btn-sm"
-                        disabled={!baseUrl || loadingModels}
+                        disabled={!baseUrl || loadingModels || keyRequired}
                         onclick={loadModels}
                     >
                         <RefreshCw
@@ -378,6 +421,11 @@
 
     .key-hint {
         margin-top: -10px;
+    }
+
+    .key-required {
+        color: var(--wg-warn);
+        font-weight: 500;
     }
 
     .count {
