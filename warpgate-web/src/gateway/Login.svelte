@@ -1,11 +1,13 @@
 <script lang="ts">
     import {
-        faApple,
-        faGoogle,
-        faMicrosoft,
-    } from '@fortawesome/free-brands-svg-icons'
-    import { faArrowRight } from '@fortawesome/free-solid-svg-icons'
-    import { Alert, Button, FormGroup } from '@sveltestrap/sveltestrap'
+        Apple,
+        ArrowLeft,
+        Building2,
+        KeyRound,
+        Mail,
+        Smartphone,
+    } from '@lucide/svelte'
+    import { Alert } from '@sveltestrap/sveltestrap'
     import { onControlPlane } from 'common/controlPlane'
     import { stringifyError } from 'common/errors'
     import { navigateToExternalUrl, routeQueryParams } from 'common/helpers'
@@ -21,8 +23,8 @@
         SsoProviderKind,
     } from 'gateway/lib/api'
     import { reloadServerInfo, serverInfo } from 'gateway/lib/store'
+    import AuthLayout from 'gateway/profile/AuthLayout.svelte'
     import { get } from 'svelte/store'
-    import Fa from 'svelte-fa'
     import { replace } from 'svelte-spa-router'
 
     let error: string | null = $state(null)
@@ -53,6 +55,41 @@
         'login_error',
     )
     const initPromise = init()
+
+    const isFreshState = $derived(
+        authState === ApiAuthState.NotStarted ||
+            authState === ApiAuthState.Failed ||
+            authState === ApiAuthState.IpRejected,
+    )
+    const canEnterPassword = $derived(
+        (isFreshState || authState === ApiAuthState.PasswordNeeded) &&
+            passwordLoginAllowed,
+    )
+    const showCredentialForm = $derived(
+        canEnterPassword && (!passwordLoginMinimized || showPasswordLogin),
+    )
+    const showSso = $derived(
+        isFreshState || authState === ApiAuthState.SsoNeeded,
+    )
+
+    function continueHint(state: ApiAuthState | undefined): string {
+        switch (state) {
+            case ApiAuthState.PasswordNeeded:
+                return 'Enter your password to finish signing in.'
+            case ApiAuthState.SsoNeeded:
+                return 'Continue with your identity provider to finish signing in.'
+            case ApiAuthState.WebUserApprovalNeeded:
+                return 'This sign-in has to be approved from another session.'
+            case ApiAuthState.PublicKeyNeeded:
+                return 'This sign-in needs a public key, which the browser cannot provide.'
+            case ApiAuthState.UserLocked:
+                return 'This account is locked.'
+            case ApiAuthState.IpBlocked:
+                return 'Sign-in from your address is temporarily blocked.'
+            default:
+                return 'Finish the remaining steps to sign in.'
+        }
+    }
 
     async function init() {
         try {
@@ -181,255 +218,263 @@
 
 {#snippet localLoginForm()}
     <form
+        class="stack"
         autocomplete="on"
         onsubmit={e => {
             login()
             e.preventDefault()
         }}
     >
-        <FormGroup floating label="Username">
+        <label class="auth-field">
+            Username
             <!-- svelte-ignore a11y_autofocus -->
             <input
                 bind:value={username}
                 name="username"
                 autocomplete="username"
                 disabled={busy}
-                class="form-control"
+                class="form-control auth-input"
                 required
                 autofocus
             >
-        </FormGroup>
+        </label>
 
-        <FormGroup floating label="Password">
+        <label class="auth-field">
+            Password
             <input
                 bind:value={password}
                 name="password"
                 type="password"
                 autocomplete="current-password"
+                placeholder="••••••••"
                 disabled={busy}
                 required
-                class="form-control"
+                class="form-control auth-input"
             >
-        </FormGroup>
+        </label>
 
-        <Button
-            class="d-flex align-items-center login-view-button"
-            color="primary"
+        <button
+            class="btn btn-primary auth-submit"
             type="submit"
             disabled={busy}
         >
-            Log in
-            <Fa class="ms-2" fw icon={faArrowRight} />
-        </Button>
+            Continue
+        </button>
     </form>
 {/snippet}
 
-<Loadable promise={initPromise}>
-    <div class="content">
-        <div class="page-summary-bar">
-            {#if authState === ApiAuthState.NotStarted ||
-                authState === ApiAuthState.Failed ||
-                authState === ApiAuthState.IpRejected}
-                <h1 style="margin-left: -4px">Welcome</h1>
-            {:else}
-                <h1>Continue login</h1>
-            {/if}
-        </div>
-        {#if authState === ApiAuthState.OtpNeeded}
-            <form
-                class="d-flex align-items-stretch gap-2"
-                onsubmit={e => {
-                    login()
-                    e.preventDefault()
-                }}
-            >
-                <FormGroup floating label="One-time password" class="w-100">
+{#snippet separator()}
+    <div class="separator" aria-hidden="true">or</div>
+{/snippet}
+
+<AuthLayout>
+    <Loadable promise={initPromise}>
+        <div class="login">
+            {#if authState === ApiAuthState.OtpNeeded}
+                <div class="auth-icon"><Smartphone size={22} /></div>
+                <div class="auth-title">
+                    <h1 class="otp-title">Two-factor check</h1>
+                    <p>
+                        Enter the code from your authenticator app
+                        {#if username}
+                            for <strong>{username}</strong>
+                        {/if}
+                    </p>
+                </div>
+                <form
+                    class="stack"
+                    onsubmit={e => {
+                        login()
+                        e.preventDefault()
+                    }}
+                >
                     <!-- svelte-ignore a11y_autofocus -->
                     <input
                         bind:value={otp}
                         bind:this={otpInput}
                         name="otp"
+                        aria-label="One-time password"
                         required
                         pattern="\d&lbrace;6,8&rbrace;"
+                        maxlength="8"
+                        placeholder="000000"
+                        autocomplete="one-time-code"
                         autofocus
                         inputmode="numeric"
                         disabled={busy}
-                        class="form-control"
+                        class="form-control otp-input"
                     >
-                </FormGroup>
+                    <button
+                        class="btn btn-primary auth-submit"
+                        type="submit"
+                        disabled={busy}
+                    >
+                        Verify and sign in
+                    </button>
+                </form>
+            {:else if isFreshState}
+                <div class="auth-title">
+                    <h1>Sign in</h1>
+                    <p>
+                        Access your servers, databases and internal apps through
+                        one gateway.
+                    </p>
+                </div>
+            {:else}
+                <div class="auth-title">
+                    <h1>Continue sign-in</h1>
+                    <p>{continueHint(authState)}</p>
+                </div>
+            {/if}
 
-                <Button
-                    class="mb-3"
-                    color="primary"
-                    type="submit"
-                    disabled={busy}
-                >
-                    <Fa icon={faArrowRight} />
-                </Button>
-            </form>
-        {/if}
-        {#if (authState === ApiAuthState.NotStarted ||
-            authState === ApiAuthState.PasswordNeeded ||
-            authState === ApiAuthState.Failed ||
-            authState === ApiAuthState.IpRejected) &&
-            passwordLoginAllowed &&
-            (!passwordLoginMinimized || showPasswordLogin)}
-            {@render localLoginForm()}
-        {/if}
+            {#if showCredentialForm}
+                {@render localLoginForm()}
+            {/if}
 
-        {#if reauthRequired}
-            <Alert class="mt-3" color="warning">
-                The security policy requires you to sign in again before
-                accessing this function.
-            </Alert>
-        {/if}
-        {#if credentialRejected || authState === ApiAuthState.Failed}
-            <Alert class="mt-3" color="danger">Incorrect credentials</Alert>
-        {/if}
-        {#if authState === ApiAuthState.IpRejected}
-            <Alert class="mt-3" color="danger">
-                Login denied: your IP address is not in the allowed range for
-                this user
-            </Alert>
-        {/if}
-        {#if serverErrorMessage}
-            <Alert class="mt-3" color="danger">{serverErrorMessage}</Alert>
-        {/if}
-        {#if error}
-            <Alert class="mt-3" color="danger">{error}</Alert>
-        {/if}
+            {#if reauthRequired}
+                <Alert color="warning" fade={false}>
+                    The security policy requires you to sign in again before
+                    accessing this function.
+                </Alert>
+            {/if}
+            {#if credentialRejected || authState === ApiAuthState.Failed}
+                <Alert color="danger" fade={false}>Incorrect credentials</Alert>
+            {/if}
+            {#if authState === ApiAuthState.IpRejected}
+                <Alert color="danger" fade={false}>
+                    Login denied: your IP address is not in the allowed range
+                    for this user
+                </Alert>
+            {/if}
+            {#if serverErrorMessage}
+                <Alert color="danger" fade={false}>{serverErrorMessage}</Alert>
+            {/if}
+            {#if error}
+                <Alert color="danger" fade={false}>{error}</Alert>
+            {/if}
 
-        {#if authState === ApiAuthState.SsoNeeded ||
-            authState === ApiAuthState.NotStarted ||
-            authState === ApiAuthState.Failed ||
-            authState === ApiAuthState.IpRejected}
-            <Loadable promise={ssoProvidersPromise}>
-                {#snippet children(ssoProviders)}
-                    {#if ssoProviders.length &&
-                        passwordLoginAllowed &&
-                        !(passwordLoginMinimized && !showPasswordLogin)}
-                        <div class="sso-separator"></div>
-                    {/if}
-                    <div class="sso-buttons">
-                        {#each ssoProviders as ssoProvider (ssoProvider.name)}
-                            <button
-                                type="button"
-                                class="btn btn-secondary login-view-button"
-                                disabled={busy}
-                                onclick={() => startSSO(ssoProvider)}
-                            >
-                                {#if ssoProvider.kind ===
-                                    SsoProviderKind.Google}
-                                    <Fa fw class="me-2" icon={faGoogle} />
-                                {/if}
-                                {#if ssoProvider.kind === SsoProviderKind.Azure}
-                                    <Fa fw class="me-2" icon={faMicrosoft} />
-                                {/if}
-                                {#if ssoProvider.kind === SsoProviderKind.Apple}
-                                    <Fa fw class="me-2" icon={faApple} />
-                                {/if}
-                                {ssoProvider.label || ssoProvider.name}
-                            </button>
-                        {/each}
-                    </div>
-                    {#if ssoProviders.length &&
-                        passwordLoginAllowed &&
-                        passwordLoginMinimized &&
-                        !showPasswordLogin}
-                        <div class="sso-separator"></div>
-                    {/if}
-                {/snippet}
-            </Loadable>
-        {/if}
+            {#if showSso}
+                <Loadable promise={ssoProvidersPromise}>
+                    {#snippet children(ssoProviders)}
+                        {#if ssoProviders.length}
+                            {#if showCredentialForm}
+                                {@render separator()}
+                            {/if}
+                            <div class="sso-buttons">
+                                {#each ssoProviders as ssoProvider (ssoProvider.name)}
+                                    <button
+                                        type="button"
+                                        class="btn btn-secondary auth-secondary"
+                                        disabled={busy}
+                                        onclick={() => startSSO(ssoProvider)}
+                                    >
+                                        {#if ssoProvider.kind ===
+                                            SsoProviderKind.Google}
+                                            <Mail size={16} />
+                                        {:else if ssoProvider.kind ===
+                                            SsoProviderKind.Apple}
+                                            <Apple size={16} />
+                                        {:else}
+                                            <Building2 size={16} />
+                                        {/if}
+                                        {ssoProvider.label || ssoProvider.name}
+                                    </button>
+                                {/each}
+                            </div>
+                            {#if canEnterPassword &&
+                                passwordLoginMinimized &&
+                                !showPasswordLogin}
+                                {@render separator()}
+                            {/if}
+                        {/if}
+                    {/snippet}
+                </Loadable>
+            {/if}
 
-        {#if (authState === ApiAuthState.NotStarted ||
-            authState === ApiAuthState.PasswordNeeded ||
-            authState === ApiAuthState.Failed ||
-            authState === ApiAuthState.IpRejected) &&
-            passwordLoginMinimized &&
-            !showPasswordLogin}
-            <div class="text-center">
+            {#if canEnterPassword &&
+                passwordLoginMinimized &&
+                !showPasswordLogin}
                 <button
                     type="button"
-                    class="btn btn-link"
+                    class="auth-link"
                     onclick={() => (showPasswordLogin = true)}
                 >
+                    <KeyRound size={14} />
                     Password login
                 </button>
-            </div>
-        {/if}
+            {/if}
 
-        {#if authState !== ApiAuthState.NotStarted &&
-            authState !== ApiAuthState.Failed &&
-            authState !== ApiAuthState.IpRejected}
-            <button
-                type="button"
-                class="btn w-100 mt-3 btn-secondary login-view-button"
-                onclick={cancel}
-            >
-                Cancel
-            </button>
-        {/if}
-    </div>
-</Loadable>
+            {#if !isFreshState}
+                {#if authState === ApiAuthState.OtpNeeded}
+                    <button type="button" class="auth-link" onclick={cancel}>
+                        <ArrowLeft size={14} />
+                        Use a different account
+                    </button>
+                {:else}
+                    <button
+                        type="button"
+                        class="btn btn-secondary auth-secondary"
+                        onclick={cancel}
+                    >
+                        Cancel
+                    </button>
+                {/if}
+            {/if}
+        </div>
+    </Loadable>
+</AuthLayout>
 
 <style lang="scss">
-    h1 {
-        font-size: clamp(2rem, 1.25rem + 3vw, 3rem);
+    .login {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+    }
+
+    .stack {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    .otp-title {
+        font-size: 22px !important;
+    }
+
+    .auth-title strong {
+        color: var(--wg-text);
+        font-weight: 600;
+    }
+
+    .otp-input {
+        height: 56px;
+        padding: 0 16px;
+        border-radius: 12px;
+        font: 500 26px var(--wg-mono);
+        letter-spacing: 0.5em;
+        text-indent: 0.5em;
+        text-align: center;
+    }
+
+    .separator {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        color: var(--wg-muted);
+        font-size: 12px;
+
+        &::before,
+        &::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background: var(--wg-line-strong);
+        }
     }
 
     .sso-buttons {
         display: flex;
-        flex-wrap: wrap;
-        gap: 0.85rem 1rem;
-
-        button {
-            flex: 1 0 0;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            text-wrap: nowrap;
-        }
-    }
-
-    .sso-separator {
-        position: relative;
-        text-align: center;
-        margin: 1.5rem 0;
-        font-style: italic;
-        font-size: 0.75rem;
-        color: var(--bs-secondary-color);
-
-        &::before {
-            content: '';
-            position: absolute;
-            top: 50%;
-            left: 0;
-            right: 0;
-            height: 1px;
-            background-color: var(--bs-body-color);
-            opacity: 0.5;
-        }
-
-        &::after {
-            content: 'or';
-            position: relative;
-            display: inline-block;
-            padding: 0 1rem;
-            background-color: var(--bs-body-bg);
-        }
-    }
-
-    :global(.login-view-button) {
-        min-height: 45px;
-    }
-
-    .content {
-        display: flex;
         flex-direction: column;
-        justify-content: center;
-
-        padding-bottom: 5rem;
-        flex-grow: 1;
+        gap: 8px;
     }
 </style>

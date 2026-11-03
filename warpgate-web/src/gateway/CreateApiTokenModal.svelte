@@ -2,7 +2,6 @@
     import {
         Button,
         Form,
-        FormGroup,
         Input,
         Modal,
         ModalBody,
@@ -82,24 +81,31 @@
         }}
     >
         <ModalHeader> New API token </ModalHeader>
-        <ModalBody>
-            <FormGroup floating label="Descriptive label">
-                <Input bind:inner={field} required bind:value={label} />
-            </FormGroup>
+        <ModalBody class="d-flex flex-column gap-3">
+            <label class="field">
+                Descriptive label
+                <Input
+                    bind:inner={field}
+                    required
+                    bind:value={label}
+                    placeholder="e.g. CI deploy script"
+                />
+            </label>
 
-            <FormGroup floating label="Expiry" spacing="0">
+            <label class="field">
+                Expiry
                 <Input
                     type="datetime-local"
                     max={maxExpiry}
                     bind:value={expiry}
                 />
                 {#if maxDurationMs !== null}
-                    <small class="text-muted">
+                    <small class="text-muted fw-normal">
                         Maximum:
                         {formatDurationAsHumantime(maxDurationMs / 1000)}
                     </small>
                 {/if}
-            </FormGroup>
+            </label>
         </ModalBody>
         <ModalFooter>
             <Button
@@ -116,3 +122,12 @@
         </ModalFooter>
     </Form>
 </Modal>
+
+<style lang="scss">
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font: 500 13px var(--wg-sans);
+    }
+</style>
