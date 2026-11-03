@@ -6,6 +6,7 @@
         Ruler,
         Server,
         SlidersHorizontal,
+        Sparkles,
         Ticket,
         Users,
         Vault,
@@ -89,6 +90,9 @@
         }),
         '/ldap-servers/:id/users': wrap({
             asyncComponent: () => import('./ldap/LdapUserBrowser.svelte'),
+        }),
+        '/ai': wrap({
+            asyncComponent: () => import('./ai/AiAssistant.svelte'),
         }),
         '/secret-backends': wrap({
             asyncComponent: () =>
@@ -188,6 +192,14 @@
                 description="Vault / OpenBao connections"
                 href="/config/secret-backends"
                 icon={Vault}
+                small={sidebarMode}
+            />
+
+            <NavListItem
+                title="AI assistant"
+                description="AI providers for the web SSH terminal"
+                href="/config/ai"
+                icon={Sparkles}
                 small={sidebarMode}
             />
         {/snippet}

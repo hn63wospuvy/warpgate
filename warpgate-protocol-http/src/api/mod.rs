@@ -1,5 +1,6 @@
 use poem_openapi::OpenApi;
 
+mod ai;
 mod api_tokens;
 pub mod auth;
 mod auth_scheme;
@@ -35,5 +36,6 @@ pub fn get() -> impl OpenApi {
         web_ssh_sftp::Api,
         web_desktop::Api,
         web_db::Api,
+        ai::Api,
     )
 }

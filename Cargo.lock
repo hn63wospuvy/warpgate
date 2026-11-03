@@ -9035,6 +9035,7 @@ dependencies = [
  "tokio-tungstenite 0.30.0",
  "tracing",
  "uuid",
+ "warpgate-ai",
  "warpgate-aws",
  "warpgate-ca",
  "warpgate-common",
@@ -9046,6 +9047,24 @@ dependencies = [
  "warpgate-protocol-kubernetes",
  "warpgate-protocol-ssh",
  "warpgate-tls",
+]
+
+[[package]]
+name = "warpgate-ai"
+version = "0.30.3"
+dependencies = [
+ "poem-openapi",
+ "regex",
+ "reqwest 0.13.4",
+ "rustls",
+ "sea-orm",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -9270,6 +9289,7 @@ dependencies = [
  "time",
  "tracing",
  "uuid",
+ "warpgate-ai",
  "warpgate-aws",
  "warpgate-common",
  "warpgate-ldap",
@@ -9292,6 +9312,7 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+ "warpgate-ai",
  "warpgate-ca",
  "warpgate-common",
  "warpgate-db-entities",
@@ -9369,6 +9390,7 @@ dependencies = [
  "url",
  "uuid",
  "warpgate-admin",
+ "warpgate-ai",
  "warpgate-aws",
  "warpgate-ca",
  "warpgate-common",

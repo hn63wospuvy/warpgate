@@ -5058,6 +5058,353 @@
         ],
         "operationId": "get_secret_reference_usage"
       }
+    },
+    "/ai/settings": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettings"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          }
+        ],
+        "operationId": "get_ai_settings"
+      },
+      "put": {
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/AiSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSettings"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          }
+        ],
+        "operationId": "update_ai_settings"
+      }
+    },
+    "/ai/providers": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AiProvider"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          }
+        ],
+        "operationId": "get_ai_providers"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/AiProviderDataRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiProvider"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          }
+        ],
+        "operationId": "create_ai_provider"
+      }
+    },
+    "/ai/providers/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiProvider"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          }
+        ],
+        "operationId": "get_ai_provider"
+      },
+      "put": {
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/AiProviderDataRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiProvider"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          }
+        ],
+        "operationId": "update_ai_provider"
+      },
+      "delete": {
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          }
+        ],
+        "operationId": "delete_ai_provider"
+      }
+    },
+    "/ai/discover-models": {
+      "post": {
+        "summary": "Lists the models a provider offers, to pick the allowed ones",
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/AiDiscoverModelsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiDiscoverModelsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider could not be reached or returned an error",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          }
+        ],
+        "operationId": "discover_ai_models"
+      }
     }
   },
   "components": {
@@ -5285,6 +5632,187 @@
             "type": "boolean"
           },
           "ticket_requests_manage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AiDiscoverModelsRequest": {
+        "type": "object",
+        "title": "AiDiscoverModelsRequest",
+        "required": [
+          "protocol",
+          "base_url",
+          "api_key"
+        ],
+        "properties": {
+          "protocol": {
+            "$ref": "#/components/schemas/AiProtocol"
+          },
+          "base_url": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1
+          },
+          "api_key": {
+            "type": "string",
+            "description": "Blank uses the key stored for `provider_id`"
+          },
+          "provider_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        }
+      },
+      "AiDiscoverModelsResponse": {
+        "type": "object",
+        "title": "AiDiscoverModelsResponse",
+        "required": [
+          "models"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiModelInfo"
+            }
+          }
+        }
+      },
+      "AiErrorBody": {
+        "type": "object",
+        "title": "AiErrorBody",
+        "description": "`{ message }` error body",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "AiModelInfo": {
+        "type": "object",
+        "title": "AiModelInfo",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          }
+        }
+      },
+      "AiProtocol": {
+        "type": "string",
+        "description": "The HTTP dialect an AI provider speaks",
+        "enum": [
+          "openai",
+          "anthropic"
+        ]
+      },
+      "AiProvider": {
+        "type": "object",
+        "title": "AiProvider",
+        "required": [
+          "id",
+          "name",
+          "protocol",
+          "base_url",
+          "api_key",
+          "enabled",
+          "allowed_models"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/AiProtocol"
+          },
+          "base_url": {
+            "type": "string"
+          },
+          "api_key": {
+            "type": "string",
+            "description": "A secret reference, or blank: an inline key is never returned"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowed_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AiProviderDataRequest": {
+        "type": "object",
+        "title": "AiProviderDataRequest",
+        "required": [
+          "name",
+          "protocol",
+          "base_url",
+          "api_key",
+          "enabled",
+          "allowed_models"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/AiProtocol"
+          },
+          "base_url": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 1
+          },
+          "api_key": {
+            "type": "string",
+            "description": "Blank keeps the stored inline key (none for a new provider)"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowed_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000
+          }
+        }
+      },
+      "AiSettings": {
+        "type": "object",
+        "title": "AiSettings",
+        "description": "Global switches of the AI assistant",
+        "required": [
+          "enabled",
+          "allow_auto_run",
+          "send_terminal_output"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "allow_auto_run": {
+            "type": "boolean"
+          },
+          "send_terminal_output": {
             "type": "boolean"
           }
         }
@@ -7773,6 +8301,23 @@
           }
         }
       },
+      "SecretReferenceUsageAiProvider": {
+        "type": "object",
+        "title": "SecretReferenceUsageAiProvider",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
       "SecretReferenceUsageInstance": {
         "type": "object",
         "oneOf": [
@@ -7781,15 +8326,41 @@
           },
           {
             "$ref": "#/components/schemas/SecretReferenceUsageInstance_SecretReferenceUsageSshClientKey"
+          },
+          {
+            "$ref": "#/components/schemas/SecretReferenceUsageInstance_SecretReferenceUsageAiProvider"
           }
         ],
         "discriminator": {
           "propertyName": "kind",
           "mapping": {
             "Target": "#/components/schemas/SecretReferenceUsageInstance_SecretReferenceUsageTarget",
-            "SshClientKey": "#/components/schemas/SecretReferenceUsageInstance_SecretReferenceUsageSshClientKey"
+            "SshClientKey": "#/components/schemas/SecretReferenceUsageInstance_SecretReferenceUsageSshClientKey",
+            "AiProvider": "#/components/schemas/SecretReferenceUsageInstance_SecretReferenceUsageAiProvider"
           }
         }
+      },
+      "SecretReferenceUsageInstance_SecretReferenceUsageAiProvider": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "AiProvider"
+                ],
+                "example": "AiProvider"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/SecretReferenceUsageAiProvider"
+          }
+        ]
       },
       "SecretReferenceUsageInstance_SecretReferenceUsageSshClientKey": {
         "allOf": [

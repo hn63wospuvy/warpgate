@@ -13,7 +13,7 @@ use warpgate_common::{
     AdminPermission, BackendType, SecretError, SecretRef, SecretResolver as _, StoredSecret,
     StoredSecrets, VaultAuthConfig, WarpgateError,
 };
-use warpgate_db_entities::{SecretBackend, SshClientKey, Target};
+use warpgate_db_entities::{AiProvider, SecretBackend, SshClientKey, Target};
 
 use super::AdminContext;
 use crate::api::common::is_unique_violation;
@@ -105,11 +105,18 @@ pub struct SecretReferenceUsageSshClientKey {
     pub label: String,
 }
 
+#[derive(Object)]
+pub struct SecretReferenceUsageAiProvider {
+    pub id: Uuid,
+    pub name: String,
+}
+
 #[derive(Union)]
 #[oai(discriminator_name = "kind", one_of)]
 pub enum SecretReferenceUsageInstance {
     Target(SecretReferenceUsageTarget),
     SshClientKey(SecretReferenceUsageSshClientKey),
+    AiProvider(SecretReferenceUsageAiProvider),
 }
 
 impl Display for SecretReferenceUsageInstance {
@@ -117,6 +124,7 @@ impl Display for SecretReferenceUsageInstance {
         match self {
             Self::Target(target) => write!(f, "target '{}'", target.name),
             Self::SshClientKey(key) => write!(f, "SSH client key '{}'", key.label),
+            Self::AiProvider(provider) => write!(f, "AI provider '{}'", provider.name),
         }
     }
 }
@@ -297,6 +305,18 @@ async fn existing_references_to_backend(
                 SecretReferenceUsageInstance::SshClientKey(SecretReferenceUsageSshClientKey {
                     id: key.id,
                     label: key.label,
+                }),
+            );
+        }
+    }
+    for provider in AiProvider::Entity::find().all(db).await? {
+        if let Some(reference) = provider.api_key.as_reference()
+            && reference.backend == backend_name
+        {
+            found.entry(reference.clone()).or_default().push(
+                SecretReferenceUsageInstance::AiProvider(SecretReferenceUsageAiProvider {
+                    id: provider.id,
+                    name: provider.name,
                 }),
             );
         }

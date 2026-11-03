@@ -2368,6 +2368,114 @@
         ],
         "operationId": "web_db_query"
       }
+    },
+    "/ai/models": {
+      "get": {
+        "summary": "What the AI assistant offers the current user",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiAvailability"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "get_ai_models"
+      }
+    },
+    "/ai/assist": {
+      "post": {
+        "summary": "Asks the AI for commands towards the user's goal in their web SSH session",
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/AiAssistRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiAssistResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AI is disabled, or the provider/model is not allowed",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The web SSH session is not the caller's",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider failed or its reply could not be used",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "ai_assist"
+      }
     }
   },
   "components": {
@@ -2495,6 +2603,459 @@
           },
           "ticket_requests_manage": {
             "type": "boolean"
+          }
+        }
+      },
+      "AiAssistMode": {
+        "type": "string",
+        "enum": [
+          "manual",
+          "auto"
+        ]
+      },
+      "AiAssistRequest": {
+        "type": "object",
+        "title": "AiAssistRequest",
+        "required": [
+          "provider_id",
+          "model",
+          "web_ssh_session_id",
+          "goal",
+          "mode"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "web_ssh_session_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Must be the caller's own live web SSH session"
+          },
+          "goal": {
+            "type": "string",
+            "description": "The user's current request",
+            "maxLength": 4000,
+            "minLength": 1
+          },
+          "history": {
+            "type": "array",
+            "description": "Compacted conversation, oldest first",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AiTurn"
+            },
+            "maxItems": 200
+          },
+          "environment": {
+            "default": {
+              "cwd": null,
+              "host": null,
+              "os": null,
+              "shell": null,
+              "target_name": null,
+              "user": null
+            },
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiEnvironment"
+              },
+              {
+                "default": {
+                  "cwd": null,
+                  "host": null,
+                  "os": null,
+                  "shell": null,
+                  "target_name": null,
+                  "user": null
+                }
+              }
+            ]
+          },
+          "screen": {
+            "type": "string",
+            "description": "Tail of the visible terminal (plain text)"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AiAssistMode"
+          }
+        }
+      },
+      "AiAssistResponse": {
+        "type": "object",
+        "title": "AiAssistResponse",
+        "required": [
+          "message",
+          "commands",
+          "done"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Short explanation / assessment for the user (plain text)"
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiProposedCommand"
+            }
+          },
+          "done": {
+            "type": "boolean",
+            "description": "The goal is met (or impossible): no further commands"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/AiUsage"
+          }
+        }
+      },
+      "AiAssistantTurn": {
+        "type": "object",
+        "title": "AiAssistantTurn",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "commands": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "AiAvailability": {
+        "type": "object",
+        "title": "AiAvailability",
+        "required": [
+          "enabled",
+          "allow_auto_run",
+          "send_terminal_output",
+          "models"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "allow_auto_run": {
+            "type": "boolean"
+          },
+          "send_terminal_output": {
+            "type": "boolean"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiAvailableModel"
+            }
+          }
+        }
+      },
+      "AiAvailableModel": {
+        "type": "object",
+        "title": "AiAvailableModel",
+        "required": [
+          "provider_id",
+          "provider_name",
+          "model"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "provider_name": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        }
+      },
+      "AiCommandRisk": {
+        "type": "string",
+        "enum": [
+          "safe",
+          "caution",
+          "destructive"
+        ]
+      },
+      "AiEnvironment": {
+        "type": "object",
+        "title": "AiEnvironment",
+        "properties": {
+          "target_name": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "user": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "host": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "cwd": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "shell": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "os": {
+            "type": "string",
+            "maxLength": 512
+          }
+        }
+      },
+      "AiErrorBody": {
+        "type": "object",
+        "title": "AiErrorBody",
+        "description": "`{ message }` error body",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "AiExecutionResult": {
+        "type": "object",
+        "title": "AiExecutionResult",
+        "required": [
+          "command",
+          "status"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AiExecutionStatus"
+          },
+          "output": {
+            "type": "string",
+            "description": "Head and tail of the output, truncated by the client",
+            "default": ""
+          },
+          "exit_code": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "AiExecutionStatus": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "timeout",
+          "skipped",
+          "rejected"
+        ]
+      },
+      "AiExecutionTurn": {
+        "type": "object",
+        "title": "AiExecutionTurn",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiExecutionResult"
+            }
+          }
+        }
+      },
+      "AiProposedCommand": {
+        "type": "object",
+        "title": "AiProposedCommand",
+        "required": [
+          "command",
+          "explanation",
+          "risk",
+          "interactive"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "risk": {
+            "$ref": "#/components/schemas/AiCommandRisk"
+          },
+          "interactive": {
+            "type": "boolean",
+            "description": "Needs a TTY UI (editors, pagers, `top`…) or never terminates on its own"
+          }
+        }
+      },
+      "AiSummaryTurn": {
+        "type": "object",
+        "title": "AiSummaryTurn",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "AiTurn": {
+        "type": "object",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AiTurn_AiUserTurn"
+          },
+          {
+            "$ref": "#/components/schemas/AiTurn_AiAssistantTurn"
+          },
+          {
+            "$ref": "#/components/schemas/AiTurn_AiExecutionTurn"
+          },
+          {
+            "$ref": "#/components/schemas/AiTurn_AiSummaryTurn"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "user": "#/components/schemas/AiTurn_AiUserTurn",
+            "assistant": "#/components/schemas/AiTurn_AiAssistantTurn",
+            "execution": "#/components/schemas/AiTurn_AiExecutionTurn",
+            "summary": "#/components/schemas/AiTurn_AiSummaryTurn"
+          }
+        }
+      },
+      "AiTurn_AiAssistantTurn": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "assistant"
+                ],
+                "example": "assistant"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/AiAssistantTurn"
+          }
+        ]
+      },
+      "AiTurn_AiExecutionTurn": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "execution"
+                ],
+                "example": "execution"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/AiExecutionTurn"
+          }
+        ]
+      },
+      "AiTurn_AiSummaryTurn": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "summary"
+                ],
+                "example": "summary"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/AiSummaryTurn"
+          }
+        ]
+      },
+      "AiTurn_AiUserTurn": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ],
+                "example": "user"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/AiUserTurn"
+          }
+        ]
+      },
+      "AiUsage": {
+        "type": "object",
+        "title": "AiUsage",
+        "properties": {
+          "input_tokens": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "uint64"
+          }
+        }
+      },
+      "AiUserTurn": {
+        "type": "object",
+        "title": "AiUserTurn",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
           }
         }
       },
