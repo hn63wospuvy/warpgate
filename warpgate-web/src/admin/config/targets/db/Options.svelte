@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { FormGroup } from '@sveltestrap/sveltestrap'
+    import { FormGroup, Input } from '@sveltestrap/sveltestrap'
     import Segmented from 'admin/config/ui/Segmented.svelte'
     import type {
         TargetOptionsTargetMySqlOptions,
@@ -81,6 +81,15 @@
         {/if}
     </Section>
 {/if}
+
+<Section id="web-console" title="Web SQL console">
+    <Input
+        class="mb-0"
+        type="switch"
+        label="Production database: ask for confirmation before running statements that change data"
+        bind:checked={options.production}
+    />
+</Section>
 
 <style>
     .narrow {
