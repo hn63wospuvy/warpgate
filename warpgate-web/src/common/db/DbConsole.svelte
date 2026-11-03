@@ -302,7 +302,8 @@
                 class="pill warn"
                 title="Statements that change data ask for confirmation"
             >
-                <TriangleAlert size={12} />Production
+                <TriangleAlert size={12} />
+                <span class="pill-label">Production</span>
             </span>
         {/if}
         {#if info.local}
@@ -462,7 +463,7 @@
                         {:else}
                             <Play size={13} />
                         {/if}
-                        Run<span class="kbd">{shortcut}</span>
+                        Run<span class="kbd desktop-only">{shortcut}</span>
                     </button>
                 </div>
                 <textarea
@@ -1458,6 +1459,19 @@
 
         .pill.muted {
             display: none;
+        }
+    }
+
+    /* Phones: keep the database name readable; the icon + tooltip still flag production */
+    @media (max-width: 480px) {
+        /* visually hidden, still read by screen readers */
+        .pill-label {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip: rect(0 0 0 0);
+            white-space: nowrap;
         }
     }
 </style>

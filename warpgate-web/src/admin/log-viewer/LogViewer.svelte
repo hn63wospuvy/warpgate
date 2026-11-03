@@ -1376,13 +1376,34 @@
         font: 400 12px var(--wg-mono);
     }
 
+    /* Phones: stack each entry (meta line, then the event) instead of a wide table */
     @media (max-width: 640px) {
-        .log-row {
-            padding: 8px 12px;
+        .virtual-inner,
+        .virtual-inner.session-context {
+            grid-template-columns: minmax(0, 1fr);
         }
 
         .log-header {
+            display: none;
+        }
+
+        .log-row {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 10px;
             padding: 10px 12px;
+            white-space: normal;
+
+            .timestamp {
+                font-size: 12px;
+            }
+
+            .content {
+                flex: 1 1 100%;
+                min-width: 0;
+                overflow-wrap: anywhere;
+            }
         }
     }
 </style>

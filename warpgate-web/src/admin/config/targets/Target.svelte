@@ -551,7 +551,7 @@
                                 target.options.kind === 'Vnc')}
                             <AsyncButton color="secondary" click={connect}>
                                 <MonitorPlay size={15} />
-                                Connect
+                                <span class="action-label">Connect</span>
                             </AsyncButton>
                         {/if}
                         <Button
@@ -561,8 +561,12 @@
                             }}
                         >
                             <BookOpen size={15} />
-                            <span class="label-long">Access instructions</span>
-                            <span class="label-short">Instructions</span>
+                            <span class="action-label">
+                                <span class="label-long"
+                                    >Access instructions</span
+                                >
+                                <span class="label-short">Instructions</span>
+                            </span>
                         </Button>
                         {#if target.options.kind === 'Ssh' &&
                             $adminPermissions.targetsEdit}
@@ -571,7 +575,9 @@
                                 click={testConnection}
                             >
                                 <PlugZap size={15} />
-                                Test connection
+                                <span class="action-label"
+                                    >Test connection</span
+                                >
                             </AsyncButton>
                         {/if}
                     {/snippet}
@@ -665,6 +671,19 @@
 
         .label-short {
             display: inline;
+        }
+    }
+
+    /* Phones: secondary actions become icon-only so the sticky bar stays one row.
+       The label stays in the accessibility tree as the button's name. */
+    @media (max-width: 640px) {
+        .action-label {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            overflow: hidden;
+            clip: rect(0 0 0 0);
+            white-space: nowrap;
         }
     }
 </style>
