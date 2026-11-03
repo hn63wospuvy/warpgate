@@ -22,12 +22,26 @@ pub async fn admin_permission_set(
         return Ok(AdminPermissionSet::none());
     };
 
+    // A disabled user's leftover session gets no admin rights.
     let db = &ctx.services().db;
-    let Some(user_model) = User::Entity::find_by_id(full.user_id())
+    if User::Entity::find_by_id(full.user_id())
         .one(db)
         .await?
-        .filter(|user| !user.disabled)
-    else {
+        .is_none_or(|user| user.disabled)
+    {
+        return Ok(AdminPermissionSet::none());
+    }
+
+    user_admin_permission_set(db, full.user_id()).await
+}
+
+/// Rank of a user's admin roles, regardless of whether the account is disabled
+/// (so a disabled superadmin still outranks lower admins).
+pub async fn user_admin_permission_set(
+    db: &sea_orm::DatabaseConnection,
+    user_id: uuid::Uuid,
+) -> Result<AdminPermissionSet, WarpgateError> {
+    let Some(user_model) = User::Entity::find_by_id(user_id).one(db).await? else {
         return Ok(AdminPermissionSet::none());
     };
 

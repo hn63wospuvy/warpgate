@@ -1,6 +1,7 @@
 <script lang="ts">
-    import { ChevronRight } from '@lucide/svelte'
+    import { ChevronRight, Lock } from '@lucide/svelte'
     import type { Role, Target } from 'admin/lib/api'
+    import { targetAddress } from 'admin/lib/targetAddress'
     import KindBadge from 'common/ui/KindBadge.svelte'
     import KindIcon from 'common/ui/KindIcon.svelte'
     import { link } from 'svelte-spa-router'
@@ -26,25 +27,7 @@
         })
     })
 
-    function address(t: Target): string {
-        const o = t.options
-        switch (o.kind) {
-            case 'Ssh':
-            case 'MySql':
-            case 'Postgres':
-            case 'Rdp':
-            case 'Vnc':
-                return o.host ? `${o.host}:${o.port}` : ''
-            case 'Http':
-                return o.url
-            case 'Kubernetes':
-                return o.clusterUrl
-            default:
-                return ''
-        }
-    }
-
-    const hostPort = $derived(address(target))
+    const hostPort = $derived(targetAddress(target.options))
 </script>
 
 <a
@@ -65,6 +48,11 @@
     </div>
     <KindBadge kind={target.options.kind} />
     <div class="tail">
+        {#if target.requireApproval}
+            <span class="approval" title="Requires admin approval">
+                <Lock size={14} aria-label="Requires admin approval" />
+            </span>
+        {/if}
         <div class="row-chips">
             {#each (roles ?? []).slice(0, MAX_ROLES) as role (role.id)}
                 <Tag>{role.name}</Tag>
@@ -78,6 +66,11 @@
 </a>
 
 <style>
+    .approval {
+        display: inline-flex;
+        color: var(--wg-warn);
+    }
+
     .tail {
         display: flex;
         align-items: center;

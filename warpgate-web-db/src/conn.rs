@@ -146,54 +146,54 @@ pub enum DbConnection {
     MySql(MySqlConnection),
 }
 
-/// TLS handling derived from the target's `tls` settings, mirroring what the
-/// MySQL / Postgres protocol clients do when connecting upstream.
+/// TLS handling derived from the target's `tls` settings.
+///
+/// The password only goes over plaintext when the target says TLS is
+/// `Disabled`. `Preferred` doesn't fall back: sqlx lets the server pick the
+/// auth method, so a TLS-stripping middlebox could ask for the password in the
+/// clear (the protocol clients refuse that per auth method instead).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TlsPlan {
     Plain,
-    /// Try TLS, any certificate
-    PreferUnverified,
     /// TLS, any certificate
     RequireUnverified,
     /// TLS with CA + hostname verification
-    Verified {
-        /// Fall back to plaintext if the server doesn't do TLS at all
-        plaintext_fallback: bool,
-    },
+    Verified,
 }
 
 impl TlsPlan {
     const fn new(tls: &Tls) -> Self {
         match (tls.mode, tls.verify) {
             (TlsMode::Disabled, _) => Self::Plain,
-            (TlsMode::Preferred, false) => Self::PreferUnverified,
-            (TlsMode::Preferred, true) => Self::Verified {
-                plaintext_fallback: true,
-            },
-            (TlsMode::Required, false) => Self::RequireUnverified,
-            (TlsMode::Required, true) => Self::Verified {
-                plaintext_fallback: false,
-            },
+            (TlsMode::Preferred | TlsMode::Required, false) => Self::RequireUnverified,
+            (TlsMode::Preferred | TlsMode::Required, true) => Self::Verified,
         }
     }
 
     const fn pg_mode(self) -> PgSslMode {
         match self {
             Self::Plain => PgSslMode::Disable,
-            Self::PreferUnverified => PgSslMode::Prefer,
             Self::RequireUnverified => PgSslMode::Require,
-            Self::Verified { .. } => PgSslMode::VerifyFull,
+            Self::Verified => PgSslMode::VerifyFull,
         }
     }
 
     const fn mysql_mode(self) -> MySqlSslMode {
         match self {
             Self::Plain => MySqlSslMode::Disabled,
-            Self::PreferUnverified => MySqlSslMode::Preferred,
             Self::RequireUnverified => MySqlSslMode::Required,
-            Self::Verified { .. } => MySqlSslMode::VerifyIdentity,
+            Self::Verified => MySqlSslMode::VerifyIdentity,
         }
     }
+}
+
+/// Explains a refused TLS handshake when the target only prefers TLS
+fn tls_error(error: sqlx::Error, tls: &Tls) -> WebDbError {
+    if tls.mode == TlsMode::Preferred && tls_unsupported(&error) {
+        warn!("TLS not supported by target");
+        return WebDbError::PlaintextRefused;
+    }
+    error.into()
 }
 
 /// The system trust store as PEM, so sqlx verifies against the same roots as
@@ -422,25 +422,16 @@ impl DbConnection {
             if let Some(database) = database {
                 options = options.database(database);
             }
-            if matches!(plan, TlsPlan::Verified { .. }) && !NATIVE_ROOTS_PEM.is_empty() {
+            if matches!(plan, TlsPlan::Verified) && !NATIVE_ROOTS_PEM.is_empty() {
                 options = options.ssl_root_cert_from_pem(NATIVE_ROOTS_PEM.clone());
             }
             options
         };
 
-        let mut conn = match options(plan).connect().await {
-            Err(error)
-                if tls_unsupported(&error)
-                    && plan
-                        == (TlsPlan::Verified {
-                            plaintext_fallback: true,
-                        }) =>
-            {
-                warn!("TLS not supported by target");
-                options(TlsPlan::Plain).connect().await?
-            }
-            other => other?,
-        };
+        let mut conn = options(plan)
+            .connect()
+            .await
+            .map_err(|error| tls_error(error, &o.tls))?;
 
         for setting in [
             format!("SET statement_timeout = '{}s'", STATEMENT_TIMEOUT.as_secs()),
@@ -482,25 +473,16 @@ impl DbConnection {
             if let Some(database) = database {
                 options = options.database(database);
             }
-            if matches!(plan, TlsPlan::Verified { .. }) && !NATIVE_ROOTS_PEM.is_empty() {
+            if matches!(plan, TlsPlan::Verified) && !NATIVE_ROOTS_PEM.is_empty() {
                 options = options.ssl_ca_from_pem(NATIVE_ROOTS_PEM.clone());
             }
             options
         };
 
-        let mut conn = match options(plan).connect().await {
-            Err(error)
-                if tls_unsupported(&error)
-                    && plan
-                        == (TlsPlan::Verified {
-                            plaintext_fallback: true,
-                        }) =>
-            {
-                warn!("TLS not supported by target");
-                options(TlsPlan::Plain).connect().await?
-            }
-            other => other?,
-        };
+        let mut conn = options(plan)
+            .connect()
+            .await
+            .map_err(|error| tls_error(error, &o.tls))?;
 
         // MySQL 5.7.8+ (SELECT only), then MariaDB 10.1+
         let ms = STATEMENT_TIMEOUT.as_millis();

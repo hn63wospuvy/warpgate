@@ -36,6 +36,7 @@
         type TicketRequestTarget,
     } from 'gateway/lib/api'
     import { serverInfo } from 'gateway/lib/store'
+    import { onMount } from 'svelte'
     import Panel from './profile/Panel.svelte'
 
     // Matches the server-side limit in warpgate-core/src/ticket_requests.rs
@@ -59,6 +60,14 @@
     let ticketRequestTargets: TicketRequestTarget[] | undefined = $state()
     let showForm = $state(!!paramTarget)
     let showAllRequests = $state(false)
+    let now = $state(Date.now())
+
+    onMount(() => {
+        const interval = setInterval(() => {
+            now = Date.now()
+        }, 1000)
+        return () => clearInterval(interval)
+    })
 
     const REQUEST_PAGE_SIZE = 25
     let visibleRequests = $derived.by(() => {
@@ -459,6 +468,9 @@
                 </div>
                 <Panel>
                     {#each tickets as ticket (ticket.id)}
+                        {@const expired =
+                            ticket.expiry != null &&
+                            ticket.expiry.getTime() <= now}
                         <div class="row">
                             <div class="lead">
                                 <div class="tile">
@@ -477,8 +489,10 @@
                             </div>
                             <div class="when">
                                 {#if ticket.expiry}
-                                    Expires
-                                    <RelativeDate date={ticket.expiry} />
+                                    {expired ? 'Expired' : 'Expires'}
+                                    {#key expired}
+                                        <RelativeDate date={ticket.expiry} />
+                                    {/key}
                                 {:else}
                                     No expiry
                                 {/if}
@@ -489,13 +503,17 @@
                                 {/if}
                                 · created <RelativeDate date={ticket.created} />
                             </div>
-                            <span class="pill ok">Active</span>
+                            {#if expired}
+                                <span class="pill">Expired</span>
+                            {:else}
+                                <span class="pill ok">Active</span>
+                            {/if}
                             <button
                                 type="button"
                                 class="btn btn-secondary btn-sm"
                                 onclick={() => deleteTicket(ticket)}
                             >
-                                Revoke
+                                {expired ? 'Dismiss' : 'Revoke'}
                             </button>
                         </div>
                     {:else}

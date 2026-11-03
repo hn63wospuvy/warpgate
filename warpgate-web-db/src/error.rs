@@ -18,6 +18,10 @@ pub enum WebDbError {
     Timeout,
     #[error("The session was closed")]
     Closed,
+    #[error(
+        "The target does not support TLS. Set its TLS mode to Disabled to allow a plaintext connection."
+    )]
+    PlaintextRefused,
 }
 
 impl WebDbError {

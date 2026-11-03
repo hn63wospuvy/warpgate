@@ -13,7 +13,6 @@
         type Target,
         type TargetGroup,
     } from 'admin/lib/api'
-    import { autosave } from 'common/autosave'
     import CollapsibleGroupHeader from 'common/CollapsibleGroupHeader.svelte'
     import EmptyState from 'common/EmptyState.svelte'
     import { stringifyError } from 'common/errors'
@@ -40,11 +39,6 @@
     // Role chips of each visible row, fetched lazily and cached
     const loadRoles = memoAsync<string, Role[]>(
         id => api.getTargetRoles({ id }),
-        [],
-    )
-
-    const [collapsedGroups] = autosave<string[]>(
-        'admin-target-list:collapsed-groups',
         [],
     )
 
@@ -128,7 +122,7 @@
                 groupObject={groupInfoFromTarget}
                 groupKey={group => group.id}
                 virtual
-                bind:collapsedGroups={$collapsedGroups}
+                storageKey="admin-targets"
             >
                 {#snippet header(_items, groupControls)}
                     {#if groups.length > 0}
