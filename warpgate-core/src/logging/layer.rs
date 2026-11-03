@@ -6,14 +6,14 @@ use super::values::{RecordVisitor, SerializedRecordValues};
 
 pub struct ValuesLogLayer<C>
 where
-    C: Fn(SerializedRecordValues, String),
+    C: Fn(SerializedRecordValues, String, Level),
 {
     callback: C,
 }
 
 impl<C> ValuesLogLayer<C>
 where
-    C: Fn(SerializedRecordValues, String),
+    C: Fn(SerializedRecordValues, String, Level),
 {
     pub const fn new(callback: C) -> Self {
         Self { callback }
@@ -23,7 +23,7 @@ where
 impl<C, S> tracing_subscriber::Layer<S> for ValuesLogLayer<C>
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
-    C: Fn(SerializedRecordValues, String),
+    C: Fn(SerializedRecordValues, String, Level),
     Self: 'static,
 {
     fn on_new_span(
@@ -66,7 +66,11 @@ where
 
         event.record(&mut RecordVisitor::new(&mut values));
 
-        (self.callback)(values, event.metadata().target().to_string());
+        (self.callback)(
+            values,
+            event.metadata().target().to_string(),
+            *event.metadata().level(),
+        );
     }
 }
 

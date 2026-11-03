@@ -2,7 +2,12 @@
     import { Download, RotateCw, Search } from '@lucide/svelte'
     import { Alert, Tooltip } from '@sveltestrap/sveltestrap'
     import { createVirtualizer } from '@tanstack/svelte-virtual'
-    import { api, type GetLogsRequest, type LogEntry } from 'admin/lib/api'
+    import {
+        api,
+        type GetLogsRequest,
+        type LogEntry,
+        type LogLevel,
+    } from 'admin/lib/api'
     import AsyncButton from 'common/AsyncButton.svelte'
     import { stringifyError } from 'common/errors'
     import { downloadBlob } from 'common/helpers'
@@ -22,6 +27,8 @@
             relatedUsers?: string
             relatedAccessRoles?: string
             relatedAdminRoles?: string
+            /** Only these levels; unset or empty = all */
+            levels?: LogLevel[]
         }
         /** Extra controls rendered next to the search field (e.g. filter chips) */
         toolbar?: Snippet
@@ -503,6 +510,11 @@
         'KubernetesStreamRejected1',
     ])
 
+    /** Entries stored before levels were recorded have none: they are info. */
+    function entryLevel(entry: LogEntry): LogLevel {
+        return entry.level ?? 'info'
+    }
+
     function sourceTone(entry: LogEntry): 'danger' | 'audit' | 'plain' {
         if (FAILURE_TYPES.has(richLogType(entry))) {
             return 'danger'
@@ -581,6 +593,7 @@
             >
                 <div class="log-header">
                     <div class="timestamp">Time</div>
+                    <div class="level">Level</div>
                     <div class="source">Source</div>
                     {#if !filters?.sessionId}
                         <div class="username">User</div>
@@ -603,6 +616,11 @@
                         >
                             <div class="timestamp">
                                 {stringifyDate(item.timestamp)}
+                            </div>
+                            <div class="level">
+                                <span class="level-tag {entryLevel(item)}">
+                                    {entryLevel(item)}
+                                </span>
                             </div>
                             <div class="source">
                                 <span
@@ -1075,7 +1093,11 @@
                     </div>
                 {/if}
             {:else}
-                <div class="end-of-log">End of the log</div>
+                <div class="end-of-log">
+                    {visibleItems.length
+                        ? 'End of the log'
+                        : 'No events match these filters.'}
+                </div>
             {/if}
         </div>
     </div>
@@ -1146,12 +1168,12 @@
 
     .virtual-inner {
         display: grid;
-        grid-template-columns: min-content min-content min-content min-content minmax(0, 1fr);
+        grid-template-columns: min-content min-content min-content min-content min-content minmax(0, 1fr);
         column-gap: 14px;
         min-width: 100%;
 
         &.session-context {
-            grid-template-columns: min-content min-content minmax(0, 1fr);
+            grid-template-columns: min-content min-content min-content minmax(0, 1fr);
         }
     }
 
@@ -1257,6 +1279,29 @@
         color: var(--wg-muted);
         background: var(--wg-surface2);
         white-space: nowrap;
+    }
+
+    .level-tag {
+        display: inline-block;
+        min-width: 52px;
+        padding: 0 7px;
+        border-radius: 5px;
+        text-align: center;
+        text-transform: uppercase;
+        font: 600 11px / 1.6 var(--wg-mono);
+        white-space: nowrap;
+        color: var(--wg-muted);
+        background: var(--wg-surface2);
+
+        &.warn {
+            color: var(--wg-warn);
+            background: var(--wg-warn-soft);
+        }
+
+        &.error {
+            color: var(--wg-danger);
+            background: var(--wg-danger-soft);
+        }
     }
 
     .source-tag {

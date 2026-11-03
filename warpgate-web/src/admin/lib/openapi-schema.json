@@ -5756,6 +5756,13 @@
           "related_admin_roles": {
             "type": "string",
             "format": "uuid"
+          },
+          "levels": {
+            "type": "array",
+            "description": "Only return entries with one of these levels. Entries stored before\nlevels were recorded count as `info`. Omitted or empty = all levels.",
+            "items": {
+              "$ref": "#/components/schemas/LogLevel"
+            }
           }
         }
       },
@@ -6203,8 +6210,30 @@
           },
           "related_admin_roles": {
             "type": "string"
+          },
+          "level": {
+            "description": "Missing on entries recorded before levels were stored; treat as `info`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LogLevel"
+              },
+              {
+                "description": "Missing on entries recorded before levels were stored; treat as `info`."
+              }
+            ]
           }
         }
+      },
+      "LogLevel": {
+        "type": "string",
+        "description": "Severity of a log entry, mirroring the `tracing` level of the event it\nwas recorded from. Rows written before levels were stored have none and\ncount as [`LogLevel::Info`].",
+        "enum": [
+          "trace",
+          "debug",
+          "info",
+          "warn",
+          "error"
+        ]
       },
       "MfaEnforcement": {
         "type": "string",

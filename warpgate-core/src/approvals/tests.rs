@@ -1275,7 +1275,7 @@ fn audit_events() -> &'static Mutex<Vec<HashMap<&'static str, String>>> {
     static INSTALLED: OnceLock<()> = OnceLock::new();
     INSTALLED.get_or_init(|| {
         let subscriber =
-            tracing_subscriber::registry().with(ValuesLogLayer::new(|values, _target| {
+            tracing_subscriber::registry().with(ValuesLogLayer::new(|values, _target, _level| {
                 if let Ok(mut events) = events.lock() {
                     events.push(values.into_values());
                 }

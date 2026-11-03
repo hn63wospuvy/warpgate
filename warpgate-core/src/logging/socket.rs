@@ -29,11 +29,12 @@ where
 
     let got_socket = socket.is_some();
 
-    let layer = ValuesLogLayer::new(move |mut values, target| {
+    let layer = ValuesLogLayer::new(move |mut values, target, level| {
         if !got_socket || values.contains_key(&SKIP_KEY) {
             return;
         }
         values.insert("target", target);
+        values.insert("level", level.as_str().to_ascii_lowercase());
         #[allow(clippy::unwrap_used, reason = "never fails")]
         values.insert(
             "timestamp",

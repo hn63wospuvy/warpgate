@@ -1,4 +1,5 @@
 <script lang="ts">
+    import type { LogLevel } from 'admin/lib/api'
     import { autosave } from 'common/autosave'
     import PageHeader from 'common/ui/PageHeader.svelte'
     import LogViewer from './log-viewer/LogViewer.svelte'
@@ -14,12 +15,21 @@
 
     let [target] = autosave<'all' | 'audit'>('log.target', 'all')
 
+    type LevelChip = 'all' | 'info' | 'warn' | 'error'
+    let [level] = autosave<LevelChip>('log.level', 'all')
+
     type FilterKind = 'user' | 'access-role' | 'admin-role'
 
-    const CHIPS: { value: 'all' | 'audit'; label: string }[] = [
-        { value: 'all', label: 'All events' },
-        { value: 'audit', label: 'Audit only' },
+    const LEVEL_CHIPS: { value: LevelChip; label: string }[] = [
+        { value: 'all', label: 'All' },
+        { value: 'info', label: 'Info' },
+        { value: 'warn', label: 'Warn' },
+        { value: 'error', label: 'Error' },
     ]
+
+    const levels: LogLevel[] | undefined = $derived(
+        filterKind || $level === 'all' ? undefined : [$level],
+    )
 
     let filters = $derived({
         target: filterKind
@@ -31,6 +41,7 @@
         relatedAccessRoles:
             filterKind === 'access-role' ? params?.id : undefined,
         relatedAdminRoles: filterKind === 'admin-role' ? params?.id : undefined,
+        levels,
     })
 
     const title = $derived(
@@ -59,23 +70,33 @@
         {/if}
     </PageHeader>
 
-    {#key `${$target}-${filterKind}-${params?.id}`}
+    {#key `${$target}-${$level}-${filterKind}-${params?.id}`}
         <LogViewer {filters}>
             {#snippet toolbar()}
                 {#if !filterKind}
-                    <fieldset class="chips" aria-label="Event type">
-                        {#each CHIPS as chip (chip.value)}
+                    <fieldset class="chips" aria-label="Level">
+                        {#each LEVEL_CHIPS as chip (chip.value)}
                             <button
                                 type="button"
                                 class="chip"
-                                class:active={$target === chip.value}
-                                aria-pressed={$target === chip.value}
-                                onclick={() => ($target = chip.value)}
+                                class:active={$level === chip.value}
+                                aria-pressed={$level === chip.value}
+                                onclick={() => ($level = chip.value)}
                             >
                                 {chip.label}
                             </button>
                         {/each}
                     </fieldset>
+                    <button
+                        type="button"
+                        class="chip"
+                        class:active={$target === 'audit'}
+                        aria-pressed={$target === 'audit'}
+                        onclick={() =>
+                            ($target = $target === 'audit' ? 'all' : 'audit')}
+                    >
+                        Audit only
+                    </button>
                 {/if}
             {/snippet}
         </LogViewer>
