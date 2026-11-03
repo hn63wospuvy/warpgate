@@ -1,7 +1,9 @@
 <script lang="ts">
     import {
         ArrowLeft,
+        Check,
         FolderOpen,
+        Keyboard,
         Minus,
         Plus,
         Power,
@@ -41,6 +43,7 @@
     import FilesPanel from './web-ssh/FilesPanel.svelte'
     import { formatDuration, shortPath } from './web-ssh/format'
     import { TransferManager } from './web-ssh/transfers.svelte'
+    import VirtualKeyboard from './web-ssh/VirtualKeyboard.svelte'
 
     // Match both routes (start & viewer)
     interface Props {
@@ -115,6 +118,26 @@
     }
     function zoomOut() {
         fontSize = Math.max(FONT_SIZE_MIN, fontSize - FONT_SIZE_STEP)
+    }
+
+    // On-screen keyboard: replaces the phone's keyboard with one that has
+    // Ctrl/Alt/Esc/Tab/arrows and supports key combinations
+    let virtualKeyboard = $state(
+        localStorage.warpgateWebSSHVirtualKeyboard === '1',
+    )
+    let keyboardVisible = $state(true)
+
+    $effect(() => {
+        localStorage.warpgateWebSSHVirtualKeyboard = virtualKeyboard ? '1' : '0'
+    })
+
+    function toggleVirtualKeyboard() {
+        virtualKeyboard = !virtualKeyboard
+        keyboardVisible = true
+        menuOpen = false
+        if (activeChannelId) {
+            tabs[activeChannelId]?.focus()
+        }
     }
 
     let menuOpen = $state(false)
@@ -544,6 +567,20 @@
             </button>
         {/if}
 
+        {#if virtualKeyboard && !closed}
+            <button
+                type="button"
+                class="bar-btn square"
+                class:active={keyboardVisible}
+                aria-pressed={keyboardVisible}
+                aria-label={keyboardVisible ? 'Hide keyboard' : 'Show keyboard'}
+                title={keyboardVisible ? 'Hide keyboard' : 'Show keyboard'}
+                onclick={() => (keyboardVisible = !keyboardVisible)}
+            >
+                <Keyboard size={16} />
+            </button>
+        {/if}
+
         <Dropdown bind:isOpen={menuOpen}>
             <DropdownToggle
                 class="wsh-bar-icon"
@@ -585,6 +622,15 @@
                         <Plus size={14} />
                     </button>
                 </div>
+                <DropdownItem divider />
+                <DropdownItem onclick={toggleVirtualKeyboard}>
+                    <span class="menu-check">
+                        {#if virtualKeyboard}
+                            <Check size={14} />
+                        {/if}
+                    </span>
+                    On-screen keyboard
+                </DropdownItem>
                 {#if sessionInfo}
                     <DropdownItem divider />
                     <DropdownItem
@@ -729,6 +775,7 @@
                             active={id === activeChannelId}
                             {fontSize}
                             readOnly={!connected}
+                            nativeKeyboard={!virtualKeyboard}
                             onInput={data =>
                                 send({
                                     type: 'input',
@@ -753,6 +800,28 @@
                     {/if}
                 {/each}
             </div>
+
+            {#if virtualKeyboard && keyboardVisible && !closed}
+                <VirtualKeyboard
+                    disabled={!connected}
+                    onSend={data => {
+                        if (activeChannelId) {
+                            tabs[activeChannelId]?.sendInput(data)
+                        }
+                    }}
+                    onPaste={text => {
+                        if (activeChannelId) {
+                            tabs[activeChannelId]?.paste(text)
+                        }
+                    }}
+                    onHide={() => (keyboardVisible = false)}
+                    applicationCursor={() =>
+                        activeChannelId
+                            ? (tabs[activeChannelId]?.applicationCursor() ??
+                              false)
+                            : false}
+                />
+            {/if}
 
             {#if termDrag && dropDir}
                 <div class="term-drop">
@@ -991,6 +1060,17 @@
             background: rgba(127, 209, 185, 0.12);
             color: var(--wg-term-accent);
         }
+
+        &.square {
+            width: 38px;
+            padding: 0;
+            justify-content: center;
+        }
+    }
+
+    .menu-check {
+        display: inline-flex;
+        width: 16px;
     }
 
     .disconnect {

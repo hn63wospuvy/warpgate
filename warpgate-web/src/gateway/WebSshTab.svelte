@@ -229,6 +229,8 @@
         onTitleChange: (title: string) => void
         /** Shell working directory, as reported via OSC 7 */
         onCwdChange?: (path: string) => void
+        /** false when the on-screen keyboard replaces the device's own keyboard */
+        nativeKeyboard?: boolean
     }
 
     let {
@@ -239,6 +241,7 @@
         onResize,
         onTitleChange,
         onCwdChange,
+        nativeKeyboard = true,
     }: Props = $props()
 
     const TERMINAL_FONT =
@@ -306,6 +309,18 @@
         terminal.options.disableStdin = readOnly
     })
 
+    // inputmode="none" keeps focus (and the cursor) in the terminal without
+    // popping up the phone's keyboard, so the on-screen one can take its place
+    function applyInputMode() {
+        if (nativeKeyboard) {
+            terminal.textarea?.removeAttribute('inputmode')
+        } else {
+            terminal.textarea?.setAttribute('inputmode', 'none')
+        }
+    }
+
+    $effect(applyInputMode)
+
     $effect(() => {
         if (!active) {
             return
@@ -330,6 +345,23 @@
         terminal.focus()
     }
 
+    /** Sends input as if typed (used by the on-screen keyboard) */
+    export function sendInput(data: string): void {
+        if (!readOnly) {
+            terminal.input(data, true)
+        }
+    }
+
+    export function paste(text: string): void {
+        if (!readOnly) {
+            terminal.paste(text)
+        }
+    }
+
+    export function applicationCursor(): boolean {
+        return terminal.modes.applicationCursorKeysMode
+    }
+
     export function getSize(): { cols: number; rows: number } {
         return { cols: terminal.cols, rows: terminal.rows }
     }
@@ -345,6 +377,7 @@
                 return
             }
             terminal.open(el)
+            applyInputMode()
             requestAnimationFrame(() => {
                 fitAddon.fit()
                 onResize(terminal.cols, terminal.rows)
