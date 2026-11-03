@@ -185,10 +185,6 @@
     })
 </script>
 
-{#if $serverInfo?.setupState}
-    <GettingStarted setupState={$serverInfo?.setupState} />
-{/if}
-
 <PermissionGate
     perm="sessionsView"
     message="You have no permission to view sessions."
@@ -203,6 +199,10 @@
             {/if}
         {/snippet}
     </PageHeader>
+
+    {#if $serverInfo?.setupState}
+        <GettingStarted setupState={$serverInfo?.setupState} />
+    {/if}
 
     <div class="sessions">
         <ItemList load={loadSessions} pageSize={100}>

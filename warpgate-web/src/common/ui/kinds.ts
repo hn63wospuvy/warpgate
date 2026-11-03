@@ -35,7 +35,11 @@ export function kindHue(kind: TargetKind): number {
     return KIND_STYLES[kind]?.hue ?? 170
 }
 
+/** Short label for badges; Postgres is abbreviated like in the design */
 export function kindLabel(kind: TargetKind): string {
+    if (kind === TargetKind.Postgres) {
+        return 'Postgres'
+    }
     return TARGET_KIND_LABELS[kind] ?? kind
 }
 
