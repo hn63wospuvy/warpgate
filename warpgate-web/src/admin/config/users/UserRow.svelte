@@ -37,7 +37,11 @@
     })
 </script>
 
-<a class="list-group-item list-group-item-action" href="/config/users/{user.id}" use:link>
+<a
+    class="list-group-item list-group-item-action"
+    href="/config/users/{user.id}"
+    use:link
+>
     <div class="row-lead">
         <Avatar name={user.username} />
         <div class="row-text">
@@ -49,9 +53,12 @@
     </div>
     <div class="row-chips">
         {#each roles ?? [] as role (role.id)}
-            <Tag title={role.expiresAt
-                ? `Expires ${role.expiresAt.toLocaleString()}`
-                : undefined}>{role.name}</Tag>
+            <Tag
+                title={role.expiresAt
+                    ? `Expires ${role.expiresAt.toLocaleString()}`
+                    : undefined}
+                >{role.name}</Tag
+            >
         {/each}
     </div>
     {#if signIn}

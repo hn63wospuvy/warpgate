@@ -72,11 +72,6 @@
 </a>
 
 <style>
-    .accent {
-        background: var(--wg-accent-soft) !important;
-        color: var(--wg-accent-strong) !important;
-    }
-
     .members {
         font-size: 12px;
         white-space: nowrap;

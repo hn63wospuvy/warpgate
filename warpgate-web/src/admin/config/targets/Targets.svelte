@@ -13,10 +13,6 @@
         type Target,
         type TargetGroup,
     } from 'admin/lib/api'
-    import PageHeader from 'common/ui/PageHeader.svelte'
-    import ListSurface from '../ui/ListSurface.svelte'
-    import { memoAsync } from '../ui/memo'
-    import TargetRow from './TargetRow.svelte'
     import { autosave } from 'common/autosave'
     import CollapsibleGroupHeader from 'common/CollapsibleGroupHeader.svelte'
     import EmptyState from 'common/EmptyState.svelte'
@@ -28,10 +24,14 @@
         type PaginatedResponse,
     } from 'common/ItemList.svelte'
     import ListOverflowMenu from 'common/ListOverflowMenu.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import { compare as naturalCompareFactory } from 'natural-orderby'
     import { from, map, type Observable } from 'rxjs'
     import { link } from 'svelte-spa-router'
     import { adminPermissions } from '../../lib/store'
+    import ListSurface from '../ui/ListSurface.svelte'
+    import { memoAsync } from '../ui/memo'
+    import TargetRow from './TargetRow.svelte'
 
     let error: string | undefined = $state()
     let groups: TargetGroup[] = $state([])
@@ -133,9 +133,14 @@
                 {#snippet header(_items, groupControls)}
                     {#if groups.length > 0}
                         <Dropdown>
-                            <DropdownToggle color="secondary" class="group-filter">
+                            <DropdownToggle
+                                color="secondary"
+                                class="group-filter"
+                            >
                                 {#if selectedGroup?.color}
-                                    <GroupColorIcon color={selectedGroup.color} />
+                                    <GroupColorIcon
+                                        color={selectedGroup.color}
+                                    />
                                 {/if}
                                 {selectedGroup?.name ?? 'All groups'}
                                 <ChevronDown size={14} />

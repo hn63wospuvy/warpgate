@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { Button } from '@sveltestrap/sveltestrap'
+    import { Image as ImageIcon, Upload } from '@lucide/svelte'
     import HelpText from 'admin/lib/HelpText.svelte'
     import { logoUrl, uuid } from 'common/helpers'
 
@@ -50,17 +50,17 @@
     }
 </script>
 
-<div class="d-flex align-items-center gap-3 mb-2">
-    {#if preview}
-        <img
-            src={preview}
-            alt="Logo"
-            class="d-block me-auto"
-            style="height: 32px"
-        >
-    {:else}
-        <div class="text-muted me-auto">No image selected</div>
-    {/if}
+<div class="logo-input">
+    <div class="preview">
+        {#if preview}
+            <img src={preview} alt="Logo">
+        {:else}
+            <span class="placeholder"
+                ><ImageIcon size={16} />
+                No image selected</span
+            >
+        {/if}
+    </div>
     <input
         id="logoInput-{id}-input"
         bind:this={input}
@@ -74,28 +74,78 @@
             }
         }}
     >
-    <label class="btn btn-secondary" for="logoInput-{id}-input">
+    <div class="buttons">
+        <label class="btn btn-secondary" for="logoInput-{id}-input">
+            <Upload size={16} />
+            {#if preview}
+                Change
+            {:else}
+                Choose
+            {/if}
+        </label>
         {#if preview}
-            Change
-        {:else}
-            Choose
+            <button type="button" class="btn btn-danger" onclick={remove}>
+                Clear
+            </button>
         {/if}
-    </label>
-    {#if preview}
-        <Button
-            type="button"
-            color="danger"
-            class="text-nowrap"
-            onclick={remove}
-        >
-            Clear
-        </Button>
-    {/if}
+    </div>
 </div>
 {#if error}
-    <div class="text-danger mt-2">{error}</div>
+    <div class="error">{error}</div>
 {/if}
 <HelpText>
     Replaces the Warpgate logo in the header and on the login page. PNG, JPEG,
     GIF, WebP or SVG up to 4 MB.
 </HelpText>
+
+<style lang="scss">
+    .logo-input {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        padding: 12px;
+        border: 1px solid var(--wg-line);
+        border-radius: var(--wg-radius);
+        background: var(--wg-surface2);
+    }
+
+    .preview {
+        flex: 1 1 160px;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+
+        img {
+            display: block;
+            height: 32px;
+            max-width: 100%;
+            object-fit: contain;
+            object-position: left center;
+        }
+    }
+
+    .placeholder {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--wg-muted);
+        font-size: 14px;
+    }
+
+    .buttons {
+        display: flex;
+        gap: 8px;
+        flex: none;
+    }
+
+    label.btn {
+        margin: 0;
+    }
+
+    .error {
+        margin-top: 8px;
+        color: var(--wg-danger);
+        font-size: 13px;
+    }
+</style>

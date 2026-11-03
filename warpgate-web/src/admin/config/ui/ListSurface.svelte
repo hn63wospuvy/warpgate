@@ -10,7 +10,7 @@
       .row-desc     muted 13px sans subtitle
       .row-chips    wrapping chip area (flex: 1 1 160px)
       .row-meta     muted 13px text block (flex: 0 1 160px)
-      .row-tile     36px rounded icon tile
+      .row-tile     36px rounded icon tile (add .accent for the accent tint)
       .row-end      right-aligned trailing area (chevron, buttons)
 -->
 <script lang="ts">
@@ -121,6 +121,11 @@
             display: grid;
             place-items: center;
             flex: none;
+        }
+
+        :global(.row-tile.accent) {
+            background: var(--wg-accent-soft);
+            color: var(--wg-accent-strong);
         }
 
         :global(.row-end) {

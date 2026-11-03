@@ -1,11 +1,6 @@
 <script lang="ts">
-    import {
-        faCalendarCheck,
-        faCalendarXmark,
-        faSquareCheck,
-        faSquareXmark,
-    } from '@fortawesome/free-solid-svg-icons'
-    import { Alert, Button, FormGroup } from '@sveltestrap/sveltestrap'
+    import { Inbox, Plus, Ticket as TicketIcon } from '@lucide/svelte'
+    import { Alert } from '@sveltestrap/sveltestrap'
     import {
         api,
         type Ticket,
@@ -13,19 +8,34 @@
         TicketRequestStatus,
     } from 'admin/lib/api'
     import { adminPermissions } from 'admin/lib/store'
+    import AsyncButton from 'common/AsyncButton.svelte'
     import { formatDurationAsHumantime } from 'common/duration'
     import EmptyState from 'common/EmptyState.svelte'
     import { stringifyError } from 'common/errors'
     import Loadable from 'common/Loadable.svelte'
     import RelativeDate from 'common/RelativeDate.svelte'
-    import { statusColor, statusIcon } from 'common/ticketRequestStatus'
-    import Fa from 'svelte-fa'
+    import PageHeader from 'common/ui/PageHeader.svelte'
+    import { showToast } from 'common/ui/toast'
     import { link } from 'svelte-spa-router'
+    import CreateTicketModal from './CreateTicketModal.svelte'
+    import ListSurface from './ui/ListSurface.svelte'
+    import Segmented from './ui/Segmented.svelte'
+    import StatusPill from './ui/StatusPill.svelte'
+    import Tag from './ui/Tag.svelte'
+
+    interface Props {
+        /** Open the "New ticket" modal right away (the /tickets/create route) */
+        openCreate?: boolean
+    }
+
+    const { openCreate = false }: Props = $props()
 
     let error: string | undefined = $state()
     let tickets: Ticket[] | undefined = $state()
     let requests: TicketRequest[] | undefined = $state()
-    let requestHistoryFilter: TicketRequestStatus | undefined = $state()
+    let requestHistoryFilter: TicketRequestStatus | '' = $state('')
+    // svelte-ignore state_referenced_locally -- only the initial value matters
+    let createOpen = $state(openCreate && $adminPermissions.ticketsCreate)
 
     let pendingRequestCount = $derived(
         requests?.filter(r => r.status === TicketRequestStatus.Pending)
@@ -65,112 +75,161 @@
         try {
             await api.deleteTicket({ id: ticket.id })
             await loadTickets()
+            showToast('Ticket revoked')
         } catch (err) {
             error = await stringifyError(err)
         }
     }
+
+    type TicketState = 'active' | 'expired' | 'used'
+
+    function ticketState(ticket: Ticket): TicketState {
+        if (ticket.expiry && ticket.expiry <= new Date()) {
+            return 'expired'
+        }
+        if (ticket.usesLeft === 0) {
+            return 'used'
+        }
+        return 'active'
+    }
+
+    function formatExpiry(date: Date): string {
+        return date.toLocaleString(undefined, {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+        })
+    }
+
+    function requestTone(
+        status: TicketRequestStatus,
+    ): 'ok' | 'danger' | 'warn' | 'muted' {
+        switch (status) {
+            case TicketRequestStatus.Approved:
+                return 'ok'
+            case TicketRequestStatus.Denied:
+                return 'danger'
+            case TicketRequestStatus.Pending:
+                return 'warn'
+            default:
+                return 'muted'
+        }
+    }
 </script>
 
-<div class="container-max-lg">
+<div class="tickets-page">
+    <PageHeader
+        title="Tickets"
+        subtitle="Temporary access to one target, without creating a full account."
+    >
+        {#snippet actions()}
+            <button
+                type="button"
+                class="btn btn-primary"
+                disabled={!$adminPermissions.ticketsCreate}
+                onclick={() => (createOpen = true)}
+            >
+                <Plus size={16} />
+                New ticket
+            </button>
+        {/snippet}
+    </PageHeader>
+
     {#if error}
         <Alert color="danger">{error}</Alert>
     {/if}
 
-    <div class="page-summary-bar">
-        <h1>tickets</h1>
-        <a
-            class="btn btn-primary ms-auto"
-            href="/config/tickets/create"
-            class:disabled={!$adminPermissions.ticketsCreate}
-            use:link
-        >
-            Create a ticket
-        </a>
-    </div>
-
     <Loadable promise={initPromise}>
         {#if $adminPermissions.ticketRequestsManage && pendingRequestCount}
-            <div class="mt-4 text-muted">
-                {pendingRequestCount}
-                pending request{pendingRequestCount === 1 ? '' : 's'}
-                awaiting action in
-                <a use:link href="/status/requests">Status &rarr; Requests</a>.
-            </div>
+            <a class="pending-banner" href="/status/requests" use:link>
+                <Inbox size={16} />
+                <span>
+                    {pendingRequestCount}
+                    pending request{pendingRequestCount === 1 ? '' : 's'}
+                    awaiting action
+                </span>
+                <span class="go">Review &rarr;</span>
+            </a>
         {/if}
 
         {#if tickets}
-            <h5 class="mt-4 mb-3">
-                Active tickets
+            <div class="section-head">
+                <h2>Active tickets</h2>
                 {#if tickets.length}
-                    <span class="badge bg-secondary">{tickets.length}</span>
+                    <span class="count">{tickets.length}</span>
                 {/if}
-            </h5>
+            </div>
             {#if tickets.length}
-                <div class="list-group list-group-flush mb-4">
-                    {#each tickets as ticket (ticket.id)}
-                        <div class="list-group-item gap-3">
-                            <div>
-                                <strong>
-                                    Access to {ticket.target} as
-                                    {ticket.username}
-                                </strong>
+                <ListSurface>
+                    <div class="list-group">
+                        {#each tickets as ticket (ticket.id)}
+                            {@const st = ticketState(ticket)}
+                            <div class="list-group-item">
+                                <div class="row-lead">
+                                    <div class="row-tile">
+                                        <TicketIcon size={17} />
+                                    </div>
+                                    <div class="row-text">
+                                        <div class="row-title mono">
+                                            {ticket.target}
+                                        </div>
+                                        <div class="row-desc">
+                                            for
+                                            <span class="mono"
+                                                >{ticket.username}</span
+                                            >
+                                            {#if ticket.description}
+                                                · {ticket.description}
+                                            {/if}
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="row-meta wide">
+                                    {#if ticket.expiry}
+                                        {st === 'expired'
+                                            ? 'Expired'
+                                            : 'Expires'}
+                                        {formatExpiry(ticket.expiry)}
+                                    {:else}
+                                        No expiry
+                                    {/if}
+                                    ·
+                                    {#if ticket.usesLeft != null}
+                                        {ticket.usesLeft}
+                                        {ticket.usesLeft === 1 ? 'use' : 'uses'}
+                                        left
+                                    {:else}
+                                        unlimited uses
+                                    {/if}
+                                    <div class="created">
+                                        Created
+                                        <RelativeDate date={ticket.created} />
+                                    </div>
+                                </div>
                                 {#if ticket.selfService}
-                                    <span class="badge bg-info ms-2">
-                                        self-service
-                                    </span>
+                                    <Tag outlined={false}>self-service</Tag>
                                 {/if}
-                                {#if ticket.description}
-                                    <small class="d-block text-muted">
-                                        {ticket.description}
-                                    </small>
-                                {/if}
-                                {#if ticket.expiry}
-                                    <small
-                                        class="text-muted d-flex align-items-center gap-2"
+                                {#if st === 'active'}
+                                    <StatusPill tone="ok">Active</StatusPill>
+                                {:else if st === 'expired'}
+                                    <StatusPill>Expired</StatusPill>
+                                {:else}
+                                    <StatusPill tone="danger"
+                                        >Used up</StatusPill
                                     >
-                                        <Fa
-                                            icon={ticket.expiry > new Date()
-                                                ? faCalendarCheck
-                                                : faCalendarXmark}
-                                        />
-                                        Until {ticket.expiry?.toLocaleString()}
-                                    </small>
                                 {/if}
+                                <AsyncButton
+                                    size="sm"
+                                    color="secondary"
+                                    type="button"
+                                    click={() => deleteTicket(ticket)}
+                                    disabled={!$adminPermissions.ticketsDelete}
+                                >
+                                    Revoke
+                                </AsyncButton>
                             </div>
-                            {#if ticket.usesLeft != null}
-                                {#if ticket.usesLeft > 0}
-                                    <small
-                                        class="text-muted d-flex align-items-center gap-2"
-                                    >
-                                        <Fa icon={faSquareCheck} />
-                                        Uses left: {ticket.usesLeft}
-                                    </small>
-                                {/if}
-                                {#if ticket.usesLeft === 0}
-                                    <small
-                                        class="text-danger d-flex align-items-center gap-2"
-                                    >
-                                        <Fa icon={faSquareXmark} />
-                                        Used up
-                                    </small>
-                                {/if}
-                            {/if}
-                            <small class="text-muted ms-auto">
-                                <RelativeDate date={ticket.created} />
-                            </small>
-                            <Button
-                                color="link"
-                                onclick={e => {
-                                    deleteTicket(ticket)
-                                    e.preventDefault()
-                                }}
-                                disabled={!$adminPermissions.ticketsDelete}
-                            >
-                                Delete
-                            </Button>
-                        </div>
-                    {/each}
-                </div>
+                        {/each}
+                    </div>
+                </ListSurface>
             {:else}
                 <EmptyState
                     title="No active tickets"
@@ -180,91 +239,97 @@
         {/if}
 
         {#if $adminPermissions.ticketRequestsManage && requests}
-            <h5 class="mt-4 mb-3 d-flex align-items-center">
-                Request history
-                <FormGroup class="ms-auto mb-0">
-                    <select
-                        class="form-control form-control-sm"
-                        value={requestHistoryFilter ?? ''}
-                        onchange={e => {
-                            const v = e.currentTarget.value
-                            requestHistoryFilter = v
-                                ? (v as TicketRequestStatus)
-                                : undefined
-                        }}
-                    >
-                        <option value="">All</option>
-                        <option value={TicketRequestStatus.Approved}>
-                            Approved
-                        </option>
-                        <option value={TicketRequestStatus.Denied}>
-                            Denied
-                        </option>
-                    </select>
-                </FormGroup>
-            </h5>
-            {#if filteredHistory.length || requestHistoryFilter}
-                <div class="list-group list-group-flush">
-                    {#each filteredHistory as request (request.id)}
-                        <div class="list-group-item">
-                            <span
-                                class={statusColor(request.status)}
-                                title={request.status}
-                            >
-                                <Fa icon={statusIcon(request.status)} fw />
-                            </span>
-                            <div class="ms-2 me-auto">
-                                <strong>
-                                    {request.username ?? request.userId}
-                                    &rarr;
-                                    {request.targetName ?? request.targetId}
-                                </strong>
-                                {#if request.description}
-                                    <small class="d-block text-muted"
-                                        >{request.description}</small
+            <div class="section-head">
+                <h2>Request history</h2>
+                <Segmented
+                    size="sm"
+                    bind:value={requestHistoryFilter}
+                    ariaLabel="Filter request history"
+                    options={[
+                        { value: '', label: 'All' },
+                        {
+                            value: TicketRequestStatus.Approved,
+                            label: 'Approved',
+                        },
+                        {
+                            value: TicketRequestStatus.Denied,
+                            label: 'Denied',
+                        },
+                    ]}
+                />
+            </div>
+            {#if filteredHistory.length}
+                <ListSurface>
+                    <div class="list-group">
+                        {#each filteredHistory as request (request.id)}
+                            <div class="list-group-item">
+                                <div class="row-lead">
+                                    <div class="row-text">
+                                        <div class="row-title">
+                                            <span class="mono"
+                                                >{request.username ??
+                                                    request.userId}</span
+                                            >
+                                            &rarr;
+                                            <span class="mono"
+                                                >{request.targetName ??
+                                                    request.targetId}</span
+                                            >
+                                        </div>
+                                        {#if request.description}
+                                            <div class="row-desc">
+                                                {request.description}
+                                            </div>
+                                        {/if}
+                                        {#if request.requestedDurationSeconds}
+                                            <div class="row-desc">
+                                                Duration:
+                                                {formatDurationAsHumantime(
+                                                    request.requestedDurationSeconds,
+                                                )}
+                                            </div>
+                                        {/if}
+                                        {#if request.resolvedByUserId}
+                                            <div class="row-desc">
+                                                {request.status ===
+                                                TicketRequestStatus.Approved
+                                                    ? 'Approved'
+                                                    : 'Denied'}
+                                                by
+                                                {request.resolvedByUsername ??
+                                                    request.resolvedByUserId}
+                                            </div>
+                                        {/if}
+                                        {#if request.status ===
+                                            TicketRequestStatus.Approved &&
+                                            !request.ticketId}
+                                            <div class="row-desc accent">
+                                                Awaiting user activation
+                                            </div>
+                                        {/if}
+                                        {#if request.denyReason}
+                                            <div class="row-desc danger">
+                                                Reason: {request.denyReason}
+                                            </div>
+                                        {/if}
+                                    </div>
+                                </div>
+                                <div class="row-end">
+                                    <span class="when">
+                                        <RelativeDate date={request.created} />
+                                    </span>
+                                    <StatusPill
+                                        tone={requestTone(request.status)}
                                     >
-                                {/if}
-                                {#if request.requestedDurationSeconds}
-                                    <small class="d-block text-muted">
-                                        Duration:
-                                        {formatDurationAsHumantime(
-                                            request.requestedDurationSeconds,
-                                        )}
-                                    </small>
-                                {/if}
-                                {#if request.resolvedByUserId}
-                                    <small class="d-block text-muted">
-                                        {request.status ===
-                                        TicketRequestStatus.Approved
-                                            ? 'Approved'
-                                            : 'Denied'}
-                                        by
-                                        {request.resolvedByUsername ??
-                                            request.resolvedByUserId}
-                                    </small>
-                                {/if}
-                                {#if request.status ===
-                                    TicketRequestStatus.Approved &&
-                                    !request.ticketId}
-                                    <small class="d-block text-info">
-                                        Awaiting user activation
-                                    </small>
-                                {/if}
-                                {#if request.denyReason}
-                                    <small class="d-block text-danger">
-                                        Reason: {request.denyReason}
-                                    </small>
-                                {/if}
+                                        {request.status}
+                                    </StatusPill>
+                                </div>
                             </div>
-                            <small class="text-muted mx-3">
-                                <RelativeDate date={request.created} />
-                            </small>
-                        </div>
-                    {/each}
-                    {#if !filteredHistory.length}
-                        <EmptyState title="No matching requests" />
-                    {/if}
-                </div>
+                        {/each}
+                    </div>
+                </ListSurface>
+            {:else if requestHistoryFilter}
+                <EmptyState title="No matching requests" />
             {:else}
                 <EmptyState
                     title="No request history"
@@ -275,9 +340,90 @@
     </Loadable>
 </div>
 
+{#if createOpen}
+    <CreateTicketModal bind:isOpen={createOpen} created={loadTickets} />
+{/if}
+
 <style lang="scss">
-    .list-group-item {
+    .tickets-page {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .section-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin: 8px 0 12px;
+
+        h2 {
+            margin: 0;
+            font: 600 15px var(--wg-sans);
+            letter-spacing: 0;
+        }
+
+        :global(.segmented) {
+            margin-left: auto;
+        }
+    }
+
+    .count {
+        font: 500 12px var(--wg-mono);
+        padding: 1px 8px;
+        border-radius: 99px;
+        background: var(--wg-surface2);
+        color: var(--wg-muted);
+    }
+
+    .pending-banner {
         display: flex;
         align-items: center;
+        gap: 10px;
+        padding: 12px 16px;
+        margin-bottom: 16px;
+        border-radius: var(--wg-radius-lg);
+        background: var(--wg-warn-soft);
+        color: var(--wg-text);
+        font-size: 14px;
+        text-decoration: none !important;
+
+        :global(svg) {
+            color: var(--wg-warn);
+            flex: none;
+        }
+
+        .go {
+            margin-left: auto;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+    }
+
+    .mono {
+        font-family: var(--wg-mono);
+    }
+
+    .row-meta.wide {
+        flex: 1 1 200px;
+    }
+
+    .created {
+        font-size: 12px;
+        opacity: 0.8;
+    }
+
+    .when {
+        font-size: 12px;
+        white-space: nowrap;
+    }
+
+    .accent {
+        color: var(--wg-accent-strong);
+    }
+
+    .danger {
+        color: var(--wg-danger);
     }
 </style>

@@ -15,8 +15,6 @@
     import Loadable from 'common/Loadable.svelte'
     import StickyActionBar from 'common/StickyActionBar.svelte'
     import PageHeader from 'common/ui/PageHeader.svelte'
-    import Avatar from './ui/Avatar.svelte'
-    import ListSurface from './ui/ListSurface.svelte'
     import * as rx from 'rxjs'
     import { link, replace } from 'svelte-spa-router'
     import {
@@ -25,6 +23,8 @@
         type AdminRolePermissionKey,
         adminPermissions,
     } from '../lib/store'
+    import Avatar from './ui/Avatar.svelte'
+    import ListSurface from './ui/ListSurface.svelte'
 
     interface Props {
         params: { id: string }
