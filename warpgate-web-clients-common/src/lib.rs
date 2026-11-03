@@ -13,7 +13,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::ops::Deref;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
@@ -173,6 +173,18 @@ pub struct WebSession<M> {
 
     is_dead: AtomicBool,
     disconnect_timer: Mutex<Option<JoinHandle<()>>>,
+    /// Out-of-band activity (e.g. an HTTP file transfer) that must keep the session alive
+    /// even when no WebSocket is attached; see [`WebSession::hold_alive`].
+    activity: Arc<AtomicUsize>,
+}
+
+/// Keeps a [`WebSession`] from being reaped by its disconnect timer while alive.
+pub struct ActivityGuard(Arc<AtomicUsize>);
+
+impl Drop for ActivityGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl<M: Sheddable + From<SessionPhase>> WebSession<M> {
@@ -198,6 +210,7 @@ impl<M: Sheddable + From<SessionPhase>> WebSession<M> {
             output_notify: Notify::new(),
             is_dead: AtomicBool::new(false),
             disconnect_timer: Mutex::new(None),
+            activity: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -278,11 +291,25 @@ impl<M: Sheddable + From<SessionPhase>> WebSession<M> {
         });
     }
 
+    /// Mark the session as in use by something other than its WebSocket (an HTTP file
+    /// transfer, say): the disconnect timer won't reap it until the guard is dropped and a
+    /// further grace period has passed.
+    pub fn hold_alive(&self) -> ActivityGuard {
+        self.activity.fetch_add(1, Ordering::AcqRel);
+        ActivityGuard(self.activity.clone())
+    }
+
     /// Arm the grace timer that reaps this session if no client attaches in time.
     pub async fn start_disconnect_timer<S: ManagedSession>(&self, registry: ClientManager<S>) {
         let id = self.id;
+        let activity = self.activity.clone();
         let timer = tokio::spawn(async move {
-            tokio::time::sleep(DISCONNECT_GRACE).await;
+            loop {
+                tokio::time::sleep(DISCONNECT_GRACE).await;
+                if activity.load(Ordering::Acquire) == 0 {
+                    break;
+                }
+            }
             registry.remove_session(id).await;
         });
         *self.disconnect_timer.lock().await = Some(timer);

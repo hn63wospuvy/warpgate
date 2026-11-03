@@ -235,6 +235,14 @@ impl ProtocolServer for HTTPProtocolServer {
                     endpoint_auth(forward_ws_to_session_owner(ssh_web_client_ws_handler)),
                 )
                 .at(
+                    "/api/web-ssh/sessions/:session_id/sftp/download",
+                    endpoint_auth(poem::get(api::web_ssh_sftp::sftp_download_handler)),
+                )
+                .at(
+                    "/api/web-ssh/sessions/:session_id/sftp/upload",
+                    endpoint_auth(poem::post(api::web_ssh_sftp::sftp_upload_handler)),
+                )
+                .at(
                     "/api/web-desktop/sessions/:session_id/stream",
                     endpoint_auth(forward_ws_to_session_owner(desktop_web_client_ws_handler)),
                 )
