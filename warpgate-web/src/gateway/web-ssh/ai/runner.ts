@@ -9,7 +9,11 @@
 // - done when output has been quiet for `doneQuietMs`, the cursor is on a
 //   later line than the marker, and that line looks like a prompt again
 //   (same prompt text as before, or a generic `$ # % >` ending);
-// - the output is the text between the command line and the new prompt.
+// - the output is the text between the command line and the new prompt;
+// - if output stops while the cursor sits after text that isn't a prompt
+//   (`[sudo] password for x:`, `Continue? [y/N]`), the command is waiting for
+//   input: the caller is told so it can ask the user, and the inactivity
+//   timeout is paused for up to `inputWaitMs`.
 
 export interface TerminalRow {
     text: string
@@ -47,6 +51,8 @@ export interface TerminalAccess {
     tailLines(count: number): string[]
     /** Timestamp (ms) of the last output written to the terminal */
     lastOutputAt(): number
+    /** Sends raw input to the shell, exactly as if typed */
+    type(data: string): void
 }
 
 export interface RunnerTimings {
@@ -56,7 +62,14 @@ export interface RunnerTimings {
     idleWaitMs: number
     /** Quiet period after which a command counts as finished */
     doneQuietMs: number
+    /** Quiet period after which a non-prompt line counts as asking for input */
+    inputQuietMs: number
+    /** No output and no input for this long: give up */
     timeoutMs: number
+    /** How long to wait for the user to answer an input prompt */
+    inputWaitMs: number
+    /** Hard cap on a single command */
+    maxRunMs: number
     pollMs: number
 }
 
@@ -64,8 +77,55 @@ export const DEFAULT_TIMINGS: RunnerTimings = {
     idleQuietMs: 400,
     idleWaitMs: 8000,
     doneQuietMs: 800,
+    inputQuietMs: 1000,
     timeoutMs: 60_000,
+    inputWaitMs: 10 * 60_000,
+    maxRunMs: 15 * 60_000,
     pollMs: 100,
+}
+
+/** A running command that seems to be waiting for the user to type something */
+export interface InputRequest {
+    /** The text before the cursor, e.g. `[sudo] password for alice:` */
+    prompt: string
+    /** Looks like it asks for a password/secret: mask it, never record it */
+    secret: boolean
+    /** A yes/no question */
+    confirm: boolean
+}
+
+const SECRET_PROMPT =
+    /\bpass(word|phrase|code)?\b|\bPIN\b|token|secret|one[- ]time|OTP|verification code|2FA|credentials/i
+const CONFIRM_PROMPT =
+    /\[\s*y(es)?\s*\/\s*n(o)?\s*\]|\(\s*y(es)?\s*\/\s*n(o)?\s*\)|\byes\/no\b|continue\?|proceed\?|are you sure/i
+
+/**
+ * Is a running command waiting for input? True when output has been quiet for
+ * a while and the cursor sits after text that is not the shell prompt.
+ */
+export function detectInputRequest(
+    cursor: Pick<CursorState, 'before' | 'after'>,
+    quietMs: number,
+    timings: Pick<RunnerTimings, 'inputQuietMs'>,
+    knownPrompt?: string,
+): InputRequest | null {
+    const prompt = cursor.before.trim()
+    if (!prompt || quietMs < timings.inputQuietMs) {
+        return null
+    }
+    if (isPromptLike(cursor, knownPrompt) && !SECRET_PROMPT.test(prompt)) {
+        return null
+    }
+    return {
+        prompt: prompt.slice(-200),
+        secret: SECRET_PROMPT.test(prompt),
+        confirm: CONFIRM_PROMPT.test(prompt),
+    }
+}
+
+export interface RunHooks {
+    /** Called when the command starts or stops waiting for input */
+    onInputRequest?: (request: InputRequest | null) => void
 }
 
 export type RunStatus = 'completed' | 'timeout' | 'stopped'
@@ -76,6 +136,8 @@ export interface RunResult {
     /** Why capture ended early, if it did */
     note?: string
     durationMs: number
+    /** A full-screen program (vim, top, less) took over the terminal */
+    fullScreen?: boolean
 }
 
 export type RunnerErrorCode = 'not-writable' | 'alt-screen' | 'busy' | 'stopped'
@@ -165,6 +227,7 @@ export class CommandRunner {
     private term: TerminalAccess
     private t: RunnerTimings
     private now: () => number
+    private lastInputAt = 0
 
     constructor(
         term: TerminalAccess,
@@ -212,7 +275,17 @@ export class CommandRunner {
         }
     }
 
-    async run(command: string, signal?: AbortSignal): Promise<RunResult> {
+    /** Answers a running command's prompt (the caller adds `\r` for Enter) */
+    sendInput(data: string): void {
+        this.lastInputAt = this.now()
+        this.term.type(data)
+    }
+
+    async run(
+        command: string,
+        signal?: AbortSignal,
+        hooks: RunHooks = {},
+    ): Promise<RunResult> {
         const ready = await this.waitForIdle(signal)
         const prompt = ready.before
         const marker = this.term.markCursorLine()
@@ -239,20 +312,46 @@ export class CommandRunner {
             return { status, output, note, durationMs: this.now() - sentAt }
         }
 
+        let waiting: InputRequest | null = null
+        let waitingSince = 0
+        const setWaiting = (request: InputRequest | null) => {
+            if (request?.prompt === waiting?.prompt) {
+                return
+            }
+            waiting = request
+            waitingSince = request ? this.now() : 0
+            hooks.onInputRequest?.(request)
+        }
+        const finishRun = (
+            status: RunStatus,
+            endsAtPrompt: boolean,
+            note?: string,
+        ): RunResult => {
+            setWaiting(null)
+            return finish(status, endsAtPrompt, note)
+        }
+
         this.term.submit(command)
 
         for (;;) {
             await sleep(this.t.pollMs)
             const now = this.now()
             if (signal?.aborted) {
-                return finish('stopped', false, 'Stopped before it finished.')
+                return finishRun(
+                    'stopped',
+                    false,
+                    'Stopped before it finished.',
+                )
             }
             if (this.term.isAlternateScreen()) {
-                return finish(
-                    'timeout',
-                    false,
-                    'A full-screen program took over the terminal; capture stopped.',
-                )
+                return {
+                    ...finishRun(
+                        'timeout',
+                        false,
+                        'A full-screen program took over the terminal; capture stopped.',
+                    ),
+                    fullScreen: true,
+                }
             }
             const last = this.term.lastOutputAt()
             const cursor = this.term.cursor()
@@ -260,15 +359,43 @@ export class CommandRunner {
                 last > sentAt &&
                 now - last >= this.t.doneQuietMs &&
                 cursor.row > startRow() &&
-                isPromptLike(cursor, prompt)
+                isPromptLike(cursor, prompt) &&
+                !detectInputRequest(cursor, now - last, this.t, prompt)?.secret
             ) {
-                return finish('completed', true)
+                return finishRun('completed', true)
             }
-            if (now - sentAt >= this.t.timeoutMs) {
-                return finish(
+            // input prompts only count once something was printed after the
+            // command line (the echoed command itself sits on the start row)
+            setWaiting(
+                last > sentAt &&
+                    (cursor.row > startRow() ||
+                        !cursor.before.trim().endsWith(command.trim()))
+                    ? detectInputRequest(cursor, now - last, this.t, prompt)
+                    : null,
+            )
+            if (waiting) {
+                if (now - waitingSince >= this.t.inputWaitMs) {
+                    return finishRun(
+                        'timeout',
+                        false,
+                        `Waited ${Math.round(this.t.inputWaitMs / 60_000)} min for input; the command may still be waiting.`,
+                    )
+                }
+                continue
+            }
+            const active = Math.max(sentAt, last, this.lastInputAt)
+            if (now - active >= this.t.timeoutMs) {
+                return finishRun(
                     'timeout',
                     false,
-                    `No prompt after ${Math.round(this.t.timeoutMs / 1000)}s; the command may still be running.`,
+                    `No output for ${Math.round(this.t.timeoutMs / 1000)}s and no prompt; the command may still be running.`,
+                )
+            }
+            if (now - sentAt >= this.t.maxRunMs) {
+                return finishRun(
+                    'timeout',
+                    false,
+                    `Still running after ${Math.round(this.t.maxRunMs / 60_000)} min; capture stopped.`,
                 )
             }
         }

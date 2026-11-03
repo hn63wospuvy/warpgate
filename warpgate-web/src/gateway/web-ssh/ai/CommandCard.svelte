@@ -6,8 +6,11 @@
         Clock,
         Copy,
         Keyboard,
+        KeyRound,
         LoaderCircle,
+        OctagonX,
         Play,
+        SendHorizontal,
         ShieldAlert,
         SkipForward,
         TriangleAlert,
@@ -27,10 +30,53 @@
         onSkip: () => void
         onConfirm: () => void
         onCancel: () => void
+        /** Types an answer into the running command (followed by Enter) */
+        onInput: (text: string) => void
+        /** Sends Ctrl+C to the running command */
+        onInterrupt: () => void
     }
 
-    let { card, busy, auto, onRun, onSkip, onConfirm, onCancel }: Props =
-        $props()
+    let {
+        card,
+        busy,
+        auto,
+        onRun,
+        onSkip,
+        onConfirm,
+        onCancel,
+        onInput,
+        onInterrupt,
+    }: Props = $props()
+
+    // Answer for a running command's prompt. Never stored beyond this field:
+    // it may be a password.
+    let answer = $state('')
+    let manualInput = $state(false)
+    let answerField: HTMLInputElement | undefined = $state()
+    const showInput = $derived(
+        card.status === 'running' && (!!card.input || manualInput),
+    )
+    const secret = $derived(!!card.input?.secret)
+
+    $effect(() => {
+        if (card.status !== 'running') {
+            answer = ''
+            manualInput = false
+        }
+    })
+
+    $effect(() => {
+        // a fresh prompt (not a yes/no one) takes the focus
+        if (card.input && !card.input.confirm) {
+            queueMicrotask(() => answerField?.focus())
+        }
+    })
+
+    function sendAnswer(text = answer) {
+        onInput(text)
+        answer = ''
+        manualInput = false
+    }
 
     // Exactly what would be typed; a command with hidden characters is shown
     // escaped and is never sent
@@ -202,6 +248,105 @@
                 Run anyway
             </button>
         </div>
+    {:else if card.status === 'running'}
+        {#if showInput}
+            <form
+                class="input-req"
+                aria-label="Input for the running command"
+                onsubmit={e => {
+                    e.preventDefault()
+                    sendAnswer()
+                }}
+            >
+                <div class="input-prompt">
+                    {#if secret}
+                        <KeyRound size={13} />
+                    {:else}
+                        <Keyboard size={13} />
+                    {/if}
+                    <span class="mono"
+                        >{card.input?.prompt ||
+                            'Send input to the running command'}</span
+                    >
+                </div>
+                {#if card.input?.confirm}
+                    <div class="input-actions">
+                        <button
+                            type="button"
+                            class="btn-run"
+                            onclick={() => sendAnswer('y')}
+                        >
+                            Yes
+                        </button>
+                        <button
+                            type="button"
+                            class="btn-ghost-sm"
+                            onclick={() => sendAnswer('n')}
+                        >
+                            No
+                        </button>
+                    </div>
+                {/if}
+                <div class="input-row">
+                    <input
+                        bind:this={answerField}
+                        bind:value={answer}
+                        class="mono"
+                        type={secret ? 'password' : 'text'}
+                        autocomplete={secret ? 'new-password' : 'off'}
+                        autocapitalize="off"
+                        spellcheck="false"
+                        placeholder={secret
+                            ? 'Password (not shown to the AI)'
+                            : 'Type an answer, Enter to send'}
+                        aria-label={card.input?.prompt || 'Input'}
+                    >
+                    <button
+                        type="submit"
+                        class="btn-run"
+                        aria-label="Send input"
+                    >
+                        <SendHorizontal size={13} />
+                    </button>
+                </div>
+                <div class="input-foot">
+                    {#if secret}
+                        <span
+                            >Typed into the shell only; never stored or sent to
+                            the AI.</span
+                        >
+                    {:else}
+                        <span>Sent to the command as typed, then Enter.</span>
+                    {/if}
+                    <button
+                        type="button"
+                        class="btn-ghost-sm"
+                        onclick={onInterrupt}
+                        title="Send Ctrl+C"
+                    >
+                        <OctagonX size={12} />Ctrl+C
+                    </button>
+                </div>
+            </form>
+        {:else}
+            <div class="actions">
+                <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onclick={() => (manualInput = true)}
+                >
+                    <Keyboard size={12} />Send input
+                </button>
+                <button
+                    type="button"
+                    class="btn-ghost-sm"
+                    onclick={onInterrupt}
+                    title="Send Ctrl+C"
+                >
+                    <OctagonX size={12} />Ctrl+C
+                </button>
+            </div>
+        {/if}
     {:else if card.status === 'pending'}
         <div class="actions">
             {#if !card.hidden}
@@ -450,6 +595,80 @@
 
     button {
         font-family: var(--wg-sans);
+    }
+
+    .input-req {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        padding: 9px;
+        border-radius: 8px;
+        background: var(--wg-warn-soft);
+        border: 1px solid color-mix(in oklch, var(--wg-warn) 35%, transparent);
+    }
+
+    .input-prompt {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        color: var(--wg-warn);
+        font: 600 12.5px var(--wg-sans);
+
+        :global(svg) {
+            flex: none;
+            margin-top: 2px;
+        }
+
+        .mono {
+            font: 500 12.5px var(--wg-mono);
+            color: var(--wg-text);
+            overflow-wrap: anywhere;
+        }
+    }
+
+    .input-actions {
+        display: flex;
+        gap: 6px;
+    }
+
+    .input-row {
+        display: flex;
+        gap: 6px;
+
+        input {
+            flex: 1;
+            min-width: 0;
+            height: 34px;
+            padding: 0 10px;
+            border-radius: 7px;
+            border: 1px solid var(--wg-line-strong);
+            background: var(--wg-surface);
+            color: var(--wg-text);
+            font: 400 13px var(--wg-mono);
+            outline: none;
+
+            &:focus {
+                border-color: var(--wg-accent);
+                box-shadow: 0 0 0 3px var(--wg-accent-soft);
+            }
+        }
+
+        .btn-run {
+            height: 34px;
+        }
+    }
+
+    .input-foot {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font: 400 11.5px var(--wg-sans);
+        color: var(--wg-muted);
+
+        span {
+            flex: 1;
+            min-width: 0;
+        }
     }
 
     .btn-run,

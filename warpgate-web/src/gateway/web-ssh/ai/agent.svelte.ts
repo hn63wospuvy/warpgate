@@ -20,9 +20,15 @@ import {
     escalateInteractive,
     escalateRisk,
     hasHiddenCharacters,
+    isFullScreenCommand,
     type Risk,
 } from './risk'
-import { CommandRunner, RunnerError, type TerminalAccess } from './runner'
+import {
+    CommandRunner,
+    type InputRequest,
+    RunnerError,
+    type TerminalAccess,
+} from './runner'
 
 export const MAX_AUTO_ROUNDS = 8
 
@@ -54,6 +60,12 @@ export interface CommandCard {
     /** Why the command could not be started (it stays pending) */
     error?: string
     durationMs?: number
+    /** The running command seems to wait for input (sudo password, y/n…) */
+    input?: InputRequest | null
+    /** How many prompts the user answered (the answers themselves are never kept) */
+    inputsSent?: number
+    /** Opened a full-screen program the user is now working in */
+    fullScreen?: boolean
 }
 
 export type AutoPause = 'approval' | 'limit' | 'hold' | null
@@ -130,6 +142,8 @@ export class AiAgent {
     runningCommand: string | null = $state(null)
 
     private host: AgentHost
+    /** Runner of the batch in progress, to answer input prompts */
+    private runner: CommandRunner | null = null
     private context = new ConversationContext()
     private autoRounds = 0
     private abort: AbortController | null = null
@@ -167,6 +181,7 @@ export class AiAgent {
         this.generation++
         this.abort?.abort()
         this.abort = null
+        this.runner = null
         this.batch = null
         if (this.phase !== 'idle') {
             this.notice('info', 'Stopped.')
@@ -465,6 +480,7 @@ export class AiAgent {
         this.batchAuto = auto
         this.phase = 'running'
         const runner = new CommandRunner(term.access)
+        this.runner = runner
         let interactiveRan = false
 
         for (const [i, card] of cards.entries()) {
@@ -502,20 +518,46 @@ export class AiAgent {
             this.runningCommand = card.command
 
             try {
-                if (card.interactive) {
+                if (isFullScreenCommand(card.command)) {
+                    // vim, top, less, tail -f…: nothing to capture, the user
+                    // takes over in the terminal
                     runner.checkUsable()
                     await runner.waitForIdle(abort.signal)
                     term.access.submit(card.command)
                     card.status = 'completed'
+                    card.fullScreen = true
                     card.output = ''
                     card.note =
-                        'Interactive: handed over to the terminal, output not captured.'
+                        'Opened in the terminal (full-screen or continuous program); output not captured.'
                     interactiveRan = true
                     break
                 }
-                const result = await runner.run(card.command, abort.signal)
+                const result = await runner.run(card.command, abort.signal, {
+                    onInputRequest: request => {
+                        card.input = request
+                    },
+                })
+                card.input = null
+                if (result.fullScreen) {
+                    // vim/top/less & co: the user works in the terminal now
+                    card.status = 'completed'
+                    card.fullScreen = true
+                    card.output = result.output
+                    card.note =
+                        'Opened a full-screen program in the terminal; output not captured.'
+                    card.durationMs = result.durationMs
+                    interactiveRan = true
+                    break
+                }
                 card.output = result.output
                 card.note = result.note
+                if (card.inputsSent) {
+                    // the AI learns that input was given, never what it was
+                    const answered = `You answered ${card.inputsSent} prompt${card.inputsSent > 1 ? 's' : ''} from the command.`
+                    card.note = card.note
+                        ? `${card.note} ${answered}`
+                        : answered
+                }
                 card.durationMs = result.durationMs
                 card.status = result.status
                 if (result.status === 'stopped') {
@@ -555,7 +597,30 @@ export class AiAgent {
         this.abort = null
         this.runningCommand = null
         this.batch = null
+        this.runner = null
         this.afterSettle(entry, interactiveRan)
+    }
+
+    /**
+     * Types the user's answer into the running command, followed by Enter.
+     * The text is not stored anywhere (it may be a password).
+     */
+    provideInput(card: CommandCard, text: string): void {
+        if (card.status !== 'running' || !this.runner) {
+            return
+        }
+        this.runner.sendInput(`${text}\r`)
+        card.inputsSent = (card.inputsSent ?? 0) + 1
+        card.input = null
+    }
+
+    /** Sends Ctrl+C to the running command */
+    interrupt(card: CommandCard): void {
+        if (card.status !== 'running' || !this.runner) {
+            return
+        }
+        this.runner.sendInput('\x03')
+        card.input = null
     }
 
     /** Once every card is decided: report results and ask the AI to assess */
@@ -567,9 +632,10 @@ export class AiAgent {
         const anyRan = results.some(
             r => r.status === 'completed' || r.status === 'timeout',
         )
+        // line prompts (sudo, read, y/n) were answered in the panel; only a
+        // full-screen program still holds the terminal
         const interactive =
-            interactiveRan ||
-            entry.cards.some(c => c.interactive && c.status === 'completed')
+            interactiveRan || entry.cards.some(c => c.fullScreen)
         if (!anyRan || entry.done) {
             return
         }

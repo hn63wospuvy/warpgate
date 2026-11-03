@@ -254,3 +254,145 @@ export function autoRunBlocker(
     }
     return null
 }
+
+// Programs that take over the whole screen or never return to the prompt by
+// themselves. Their output can't be captured; they are handed to the terminal.
+const FULL_SCREEN_PROGRAMS = new Set([
+    'vi',
+    'vim',
+    'nvim',
+    'view',
+    'nano',
+    'pico',
+    'emacs',
+    'micro',
+    'joe',
+    'ed',
+    'top',
+    'htop',
+    'btop',
+    'atop',
+    'iotop',
+    'iftop',
+    'nload',
+    'glances',
+    'nmon',
+    'less',
+    'more',
+    'most',
+    'man',
+    'info',
+    'watch',
+    'tmux',
+    'screen',
+    'byobu',
+    'mc',
+    'ranger',
+    'nnn',
+    'vifm',
+    'tig',
+    'lazygit',
+    'k9s',
+    'ncdu',
+    'mutt',
+    'mysql',
+    'psql',
+    'sqlite3',
+    'redis-cli',
+    'mongo',
+    'mongosh',
+    'python',
+    'python3',
+    'node',
+    'irb',
+    'ipython',
+    'ssh',
+    'telnet',
+    'ftp',
+    'sftp',
+    'bash',
+    'sh',
+    'zsh',
+    'fish',
+    'su',
+])
+
+/**
+ * Does the command open a full-screen or never-ending program (vim, top,
+ * less, `tail -f`, a bare REPL)? Line prompts (sudo, read, apt's [Y/n]) are
+ * not: those are answered in the panel.
+ */
+export function isFullScreenCommand(command: string): boolean {
+    const words = command.trim().split(/\s+/)
+    let i = 0
+    // skip leading VAR=value assignments and sudo/env wrappers
+    while (
+        i < words.length &&
+        (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i] ?? '') ||
+            ['sudo', 'env', 'command', 'exec', 'nice'].includes(words[i] ?? ''))
+    ) {
+        i++
+        while (i < words.length && (words[i] ?? '').startsWith('-')) {
+            i++
+        }
+    }
+    const program = (words[i] ?? '').split('/').pop() ?? ''
+    const args = words.slice(i + 1)
+    const follows = args.some(
+        a => /^--(follow|watch)$/.test(a) || /^-[a-zA-Z]*f[a-zA-Z]*$/.test(a),
+    )
+    if ((program === 'tail' || program === 'journalctl') && follows) {
+        return true
+    }
+    // `kubectl logs -f`, `docker logs -f` (not `kubectl apply -f file`)
+    if (
+        (program === 'kubectl' || program === 'docker') &&
+        args.includes('logs') &&
+        follows
+    ) {
+        return true
+    }
+    if (!FULL_SCREEN_PROGRAMS.has(program)) {
+        return false
+    }
+    // REPLs and clients only take over when started without a command/script
+    if (
+        [
+            'mysql',
+            'psql',
+            'sqlite3',
+            'redis-cli',
+            'mongo',
+            'mongosh',
+            'python',
+            'python3',
+            'node',
+            'bash',
+            'sh',
+            'zsh',
+            'fish',
+            'su',
+            'ssh',
+        ].includes(program)
+    ) {
+        return (
+            !args.some(a => /^(-c|-e|--execute|--eval|--command)$/.test(a)) &&
+            !(
+                program === 'ssh' &&
+                args.filter(a => !a.startsWith('-')).length > 1
+            ) &&
+            !(
+                [
+                    'python',
+                    'python3',
+                    'node',
+                    'bash',
+                    'sh',
+                    'zsh',
+                    'fish',
+                ].includes(program) && args.some(a => !a.startsWith('-'))
+            )
+        )
+    }
+    return true
+}

@@ -378,6 +378,10 @@
                                             agent.confirm(entry, card)}
                                         onCancel={() =>
                                             agent.reject(entry, card)}
+                                        onInput={text =>
+                                            agent.provideInput(card, text)}
+                                        onInterrupt={() =>
+                                            agent.interrupt(card)}
                                     />
                                 {/each}
                             </div>

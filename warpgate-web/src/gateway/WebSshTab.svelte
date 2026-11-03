@@ -386,6 +386,11 @@
                 terminal.paste(command)
                 terminal.input('\r', true)
             },
+            type(data: string) {
+                if (!readOnly && !disposed) {
+                    terminal.input(data, true)
+                }
+            },
             isWritable: () => !readOnly && !disposed,
             isAlternateScreen: () =>
                 terminal.buffer.active.type === 'alternate',
