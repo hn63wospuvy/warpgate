@@ -1,12 +1,14 @@
 use std::collections::HashMap;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use bytes::Bytes;
+use russh_sftp::client::SftpSession;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::{Mutex, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
-use tracing::{error, info};
+use tracing::{Instrument, error, info, info_span, warn};
 use uuid::Uuid;
 use warpgate_common::{TargetSSHOptions, TargetSessionId, UserSessionId};
 use warpgate_core::WarpgateServerHandle;
@@ -19,6 +21,11 @@ use warpgate_protocol_ssh::{
 use warpgate_web_clients_common::{ManagedSession, Sheddable, WebSession};
 
 use crate::protocol::ServerMessage;
+use crate::sftp::{BRIDGE_BUFFER, SftpChannel, SftpError, run_bridge};
+
+/// Chunks of SFTP channel output queued for the SFTP client before the event relay waits.
+const SFTP_INBOUND_QUEUE: usize = 64;
+const SFTP_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Terminal output ring: the byte stream is droppable, so an idle/slow client's backlog is
 /// capped at the most recent [`OUTPUT_BUFFER_CAPACITY`] output messages.
@@ -45,6 +52,14 @@ pub struct WebSshSession {
     recordings: Arc<SessionRecordings>,
     channel_audits: Arc<Mutex<HashMap<Uuid, ChannelAudit>>>,
     pending_host_key: Arc<Mutex<Option<PendingHostKey>>>,
+
+    username: String,
+    /// The target connection is up (channels can be opened right away).
+    connected: AtomicBool,
+    /// The lazily opened SFTP channel, reused until it closes.
+    sftp: Mutex<Option<Arc<SftpChannel>>>,
+    /// Where output of the SFTP channel goes instead of the WebSocket.
+    sftp_route: std::sync::Mutex<Option<(Uuid, mpsc::Sender<Bytes>)>>,
 }
 
 impl WebSshSession {
@@ -52,6 +67,7 @@ impl WebSshSession {
     pub fn new(
         id: UserSessionId,
         user_id: Uuid,
+        username: String,
         target_name: String,
         target_kind: TargetKind,
         server_handle: Arc<Mutex<WarpgateServerHandle>>,
@@ -76,7 +92,19 @@ impl WebSshSession {
             recordings,
             channel_audits: Arc::new(Mutex::new(HashMap::new())),
             pending_host_key: Arc::new(Mutex::new(None)),
+            username,
+            connected: AtomicBool::new(false),
+            sftp: Mutex::new(None),
+            sftp_route: std::sync::Mutex::new(None),
         }
+    }
+
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
+    pub fn set_connected(&self, connected: bool) {
+        self.connected.store(connected, Ordering::Relaxed);
     }
 
     pub fn bind_target_session(&self, id: TargetSessionId) {
@@ -191,6 +219,157 @@ impl WebSshSession {
 
     pub fn close_channel(&self, channel_id: Uuid) {
         self.command(RCCommand::Channel(channel_id, ChannelOperation::Close));
+    }
+
+    /// The session's SFTP channel, opened on first use and reopened if it has closed.
+    pub async fn sftp(&self) -> Result<Arc<SftpChannel>, SftpError> {
+        let mut cached = self.sftp.lock().await;
+        if let Some(channel) = cached.as_ref().filter(|c| c.is_alive()) {
+            return Ok(channel.clone());
+        }
+        *cached = None;
+        let channel = Arc::new(self.open_sftp().await?);
+        *cached = Some(channel.clone());
+        Ok(channel)
+    }
+
+    async fn open_sftp(&self) -> Result<SftpChannel, SftpError> {
+        if self.target_session_id.get().is_none() || !self.connected.load(Ordering::Relaxed) {
+            return Err(SftpError::NotConnected);
+        }
+        let channel_id = Uuid::new_v4();
+        info!(session=%self.id(), channel=%channel_id, "Opening SFTP channel");
+
+        let (route_tx, route_rx) = mpsc::channel(SFTP_INBOUND_QUEUE);
+        self.set_sftp_route(Some((channel_id, route_tx)));
+
+        let result = self.start_sftp(channel_id, route_rx).await;
+        if let Err(error) = &result {
+            warn!(session=%self.id(), channel=%channel_id, %error, "Failed to open SFTP channel");
+            self.end_sftp_channel(channel_id);
+            self.close_channel(channel_id);
+        }
+        result
+    }
+
+    async fn start_sftp(
+        &self,
+        channel_id: Uuid,
+        route_rx: mpsc::Receiver<Bytes>,
+    ) -> Result<SftpChannel, SftpError> {
+        let opened = self
+            .command(RCCommand::Channel(channel_id, ChannelOperation::OpenShell))
+            .ok_or(SftpError::NotConnected)?;
+        match tokio::time::timeout(SFTP_OPEN_TIMEOUT, opened).await {
+            Ok(Ok(Ok(()))) => {}
+            Ok(Ok(Err(error))) => {
+                return Err(SftpError::Internal(format!(
+                    "Failed to open the SFTP channel: {error}"
+                )));
+            }
+            Ok(Err(_)) => return Err(SftpError::NotConnected),
+            Err(_) => {
+                return Err(SftpError::Internal(
+                    "Timed out opening the SFTP channel".into(),
+                ));
+            }
+        }
+        self.command(RCCommand::Channel(
+            channel_id,
+            ChannelOperation::RequestSubsystem("sftp".into()),
+        ));
+
+        let (client_end, bridge_end) = tokio::io::duplex(BRIDGE_BUFFER);
+        let alive = CancellationToken::new();
+        let command_tx = self.command_tx.clone();
+        tokio::spawn(
+            {
+                let alive = alive.clone();
+                async move {
+                    let data_tx = command_tx.clone();
+                    run_bridge(
+                        bridge_end,
+                        route_rx,
+                        move |data| {
+                            data_tx
+                                .send((
+                                    RCCommand::Channel(channel_id, ChannelOperation::Data(data)),
+                                    None,
+                                ))
+                                .is_ok()
+                        },
+                        alive,
+                    )
+                    .await;
+                    let _ = command_tx.send((
+                        RCCommand::Channel(channel_id, ChannelOperation::Close),
+                        None,
+                    ));
+                    info!("SFTP channel closed");
+                }
+            }
+            .instrument(info_span!("WebSSH-SFTP", session=%self.id(), channel=%channel_id)),
+        );
+
+        let sftp = match tokio::time::timeout(
+            SFTP_OPEN_TIMEOUT,
+            SftpSession::new_with_config(client_end, SftpChannel::client_config()),
+        )
+        .await
+        {
+            Ok(Ok(sftp)) => sftp,
+            Ok(Err(error)) => {
+                alive.cancel();
+                return Err(SftpError::Internal(format!(
+                    "Failed to start SFTP (is the subsystem enabled on the target?): {error}"
+                )));
+            }
+            Err(_) => {
+                alive.cancel();
+                return Err(SftpError::Internal(
+                    "Timed out starting SFTP (is the subsystem enabled on the target?)".into(),
+                ));
+            }
+        };
+        Ok(SftpChannel::new(channel_id, sftp, alive))
+    }
+
+    fn set_sftp_route(&self, route: Option<(Uuid, mpsc::Sender<Bytes>)>) {
+        if let Ok(mut current) = self.sftp_route.lock() {
+            *current = route;
+        }
+    }
+
+    fn sftp_route_for(&self, channel_id: Uuid) -> Option<mpsc::Sender<Bytes>> {
+        self.sftp_route
+            .lock()
+            .ok()?
+            .as_ref()
+            .filter(|(id, _)| *id == channel_id)
+            .map(|(_, tx)| tx.clone())
+    }
+
+    pub fn is_sftp_channel(&self, channel_id: Uuid) -> bool {
+        self.sftp_route_for(channel_id).is_some()
+    }
+
+    /// Feeds the SFTP client if `channel_id` is the SFTP channel; `false` otherwise.
+    pub async fn route_sftp_output(&self, channel_id: Uuid, data: Bytes) -> bool {
+        let Some(tx) = self.sftp_route_for(channel_id) else {
+            return false;
+        };
+        // An error means the SFTP client is gone; the bridge closes the channel.
+        let _ = tx.send(data).await;
+        true
+    }
+
+    /// The SFTP channel closed: stop routing its output (which ends the bridge).
+    pub fn end_sftp_channel(&self, channel_id: Uuid) {
+        if let Ok(mut current) = self.sftp_route.lock()
+            && current.as_ref().is_some_and(|(id, _)| *id == channel_id)
+        {
+            *current = None;
+        }
     }
 }
 

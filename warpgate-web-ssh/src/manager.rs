@@ -69,6 +69,7 @@ impl WebSshClientManager {
         let session = Arc::new(WebSshSession::new(
             session_id,
             user_id,
+            username.clone(),
             target_name.clone(),
             target_kind,
             server_handle,
@@ -151,13 +152,26 @@ async fn relay_events(
                 session.set_phase(LiveSessionPhase::Connecting).await;
             }
             RCEvent::State(RCState::Connected) => {
+                session.set_connected(true);
                 session.set_phase(LiveSessionPhase::Connected).await;
             }
+            RCEvent::State(RCState::Disconnected) => {
+                session.set_connected(false);
+            }
             RCEvent::Output(channel_id, data) => {
+                if session.route_sftp_output(channel_id, data.clone()).await {
+                    continue;
+                }
                 session.on_output(channel_id, &data).await;
                 session
                     .push(ServerMessage::Output { channel_id, data })
                     .await;
+            }
+            RCEvent::Eof(channel_id) if session.is_sftp_channel(channel_id) => {}
+            RCEvent::Close(channel_id) | RCEvent::ChannelFailure(channel_id)
+                if session.is_sftp_channel(channel_id) =>
+            {
+                session.end_sftp_channel(channel_id);
             }
             RCEvent::Eof(channel_id) => {
                 session.push(ServerMessage::Eof { channel_id }).await;

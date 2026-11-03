@@ -12,10 +12,12 @@ futures.workspace = true
 poem.workspace = true
 poem-openapi.workspace = true
 russh.workspace = true
+russh-sftp.workspace = true
 sea-orm.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+time.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
@@ -26,3 +28,6 @@ warpgate-core = { path = "../warpgate-core" }
 warpgate-db-entities = { path = "../warpgate-db-entities" }
 warpgate-protocol-ssh = { path = "../warpgate-protocol-ssh" }
 warpgate-web-clients-common = { path = "../warpgate-web-clients-common" }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["process"] }

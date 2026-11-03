@@ -14,6 +14,7 @@ delegate.workspace = true
 futures.workspace = true
 html-escape.workspace = true
 http.workspace = true
+mime_guess = { version = "2.0", default-features = false }
 percent-encoding = { version = "2.1", default-features = false }
 poem.workspace = true
 poem-openapi.workspace = true
