@@ -12,23 +12,29 @@
 
 <div class="subsection {props.class ?? ''}">
     <div class="heading">{props.title}</div>
-    <p>
+    <div class="body">
         {@render props.children?.()}
-    </p>
+    </div>
 </div>
 
 <style>
     .subsection {
-        margin-bottom: 1.5rem;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding-top: 16px;
+        border-top: 1px solid var(--wg-line);
+        min-width: 0;
     }
 
     .heading {
-        display: block;
-        font-size: 0.75rem;
-        font-weight: 600;
+        font: 600 11px var(--wg-sans);
         text-transform: uppercase;
         letter-spacing: 0.06em;
-        color: var(--bs-secondary-color);
-        margin: 1rem 0 0.5rem;
+        color: var(--wg-muted);
+    }
+
+    .body {
+        min-width: 0;
     }
 </style>

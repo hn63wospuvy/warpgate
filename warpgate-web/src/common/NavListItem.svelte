@@ -1,7 +1,7 @@
 <script lang="ts">
-    import { faArrowRight } from '@fortawesome/free-solid-svg-icons'
+    import { ChevronRight } from '@lucide/svelte'
+    import type { LucideIcon } from 'common/ui/kinds'
     import type { Snippet } from 'svelte'
-    import Fa from 'svelte-fa'
     import { link, router } from 'svelte-spa-router'
     import { classnames } from './helpers'
 
@@ -12,6 +12,8 @@
         description?: string
         descriptionSnippet?: Snippet<[]>
         addonSnippet?: Snippet<[]>
+        /** Optional leading icon tile */
+        icon?: LucideIcon
         href: string
         small?: boolean
     }
@@ -23,6 +25,7 @@
         description,
         descriptionSnippet,
         addonSnippet,
+        icon: Icon,
         href,
         small,
     }: Props = $props()
@@ -31,7 +34,7 @@
     let classes = $derived(
         classnames(
             className,
-            'link',
+            'nav-card',
             small ? 'sm' : false,
             active ? 'active' : false,
         ),
@@ -39,6 +42,9 @@
 </script>
 
 <a class={classes} {href} use:link>
+    {#if Icon}
+        <div class="tile" aria-hidden="true"><Icon size={18} /></div>
+    {/if}
     <div class="text">
         <div class="title">
             {#if titleSnippet}
@@ -47,83 +53,112 @@
                 {title}
             {/if}
         </div>
-        <div class="description text-muted">
-            {#if descriptionSnippet}
-                {@render descriptionSnippet()}
-            {:else if description}
-                {description}
-            {/if}
-        </div>
+        {#if descriptionSnippet || description}
+            <div class="description">
+                {#if descriptionSnippet}
+                    {@render descriptionSnippet()}
+                {:else}
+                    {description}
+                {/if}
+            </div>
+        {/if}
     </div>
     {@render addonSnippet?.()}
-    <div class="icon">
-        <Fa class="icon" icon={faArrowRight} />
+    <div class="chevron" aria-hidden="true">
+        <ChevronRight size={16} />
     </div>
 </a>
 
 <style lang="scss">
-    a {
-        cursor: pointer;
+    .nav-card {
         display: flex;
-        width: 100%;
-        text-decoration: none;
-        padding: 0.8rem 1.5rem 1rem;
-        border-radius: var(--bs-border-radius);
         align-items: center;
-        gap: 1rem;
+        gap: 14px;
+        width: 100%;
+        min-width: 0;
+        padding: 16px 18px;
+        background: var(--wg-surface);
+        border: 1px solid var(--wg-line);
+        border-radius: var(--wg-radius-lg);
+        color: var(--wg-text);
+        text-decoration: none !important;
+        cursor: pointer;
+        transition:
+            background-color 0.15s,
+            border-color 0.15s;
 
-        .text {
-            flex-grow: 1;
+        &:hover {
+            background: var(--wg-surface2);
+            border-color: var(--wg-line-strong);
         }
 
-        &:hover, &.active {
-            background: var(--bs-list-group-action-hover-bg);
-            .title {
-                color: var(--bs-list-group-action-hover-color);
-            }
-        }
-
-        &:active {
-            background: var(--bs-list-group-action-active-bg);
-            .title {
-                color: var(--bs-list-group-action-active-color);
-            }
-        }
-
-        .title {
-            margin-bottom: 0.25rem;
-            font-size: 1.25rem;
-
-            text-decoration: underline;
-            text-decoration-color: var(--wg-link-underline-color);
-            text-underline-offset: 2px;
-        }
-
-        &.link:hover .title {
-            text-decoration-color: var(--wg-link-hover-underline-color);
-        }
-
-        .description {
-            text-decoration: none;
-            line-height: 1rem;
-            font-size: 0.9rem;
-        }
-
-        &.sm {
-            padding: 0.5rem 1rem;
+        &.active {
+            border-color: var(--wg-accent);
+            background: var(--wg-accent-soft);
 
             .title {
-                font-size: 1rem;
+                color: var(--wg-accent-strong);
             }
+        }
 
-            .description {
-                font-size: 0.8rem;
-            }
-
-            .icon {
-                display: none;
-            }
+        &:focus-visible {
+            outline: none;
+            box-shadow: 0 0 0 3px var(--wg-accent-soft);
         }
     }
 
+    .tile {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        display: grid;
+        place-items: center;
+        flex: none;
+        background: var(--wg-accent-soft);
+        color: var(--wg-accent-strong);
+    }
+
+    .text {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+    }
+
+    .title {
+        font: 600 15px var(--wg-sans);
+        color: var(--wg-text);
+        overflow-wrap: anywhere;
+    }
+
+    .description {
+        font-size: 13px;
+        line-height: 1.4;
+        color: var(--wg-muted);
+    }
+
+    .chevron {
+        flex: none;
+        color: var(--wg-muted);
+        display: grid;
+        place-items: center;
+    }
+
+    .sm {
+        padding: 10px 12px;
+        gap: 10px;
+
+        .title {
+            font-size: 14px;
+        }
+
+        .description {
+            font-size: 12px;
+        }
+
+        .chevron {
+            display: none;
+        }
+    }
 </style>

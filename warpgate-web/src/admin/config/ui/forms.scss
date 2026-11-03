@@ -1,0 +1,109 @@
+// Form conventions of the redesigned admin config pages.
+// Loaded by config/Config.svelte; applies inside `.wg-config` (the config router
+// wrapper, and modals that opt in with `<Modal class="wg-config">`).
+//
+// The design uses labels stacked above 40px inputs instead of Bootstrap's
+// floating labels, so `FormGroup floating` markup is re-laid out here instead of
+// being rewritten in every page.
+
+.wg-config {
+    .form-text,
+    small {
+        &.form-text {
+            font-size: 12px;
+            color: var(--wg-muted);
+        }
+    }
+
+    .form-control,
+    .form-select {
+        min-height: 40px;
+        border-radius: 9px;
+
+        &:disabled,
+        &[readonly] {
+            background-color: var(--wg-surface2);
+        }
+    }
+
+    // `<select class="form-control">` has no arrow in Bootstrap
+    select.form-control:not([multiple]):not([size]) {
+        background-image: var(--bs-form-select-bg-img);
+        background-repeat: no-repeat;
+        background-position: right 0.75rem center;
+        background-size: 16px 12px;
+        padding-right: 2.25rem !important;
+    }
+
+    .form-group > label:not(.form-check-label),
+    label.form-label {
+        font: 500 13px var(--wg-sans);
+        color: var(--wg-text);
+        margin-bottom: 6px;
+    }
+
+    .form-check-label {
+        font-size: 14px;
+    }
+
+    .form-switch .form-check-input {
+        cursor: pointer;
+    }
+
+    .mono-input,
+    input.mono {
+        font-family: var(--wg-mono);
+        font-size: 14px;
+    }
+
+    .form-floating {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+
+        > label {
+            order: -1;
+            position: static;
+            height: auto;
+            width: auto;
+            max-width: 100%;
+            padding: 0;
+            border: 0;
+            transform: none !important;
+            opacity: 1;
+            overflow: visible;
+            white-space: normal;
+            text-overflow: clip;
+            pointer-events: auto;
+            font: 500 13px var(--wg-sans);
+            color: var(--wg-text) !important;
+
+            &::after {
+                display: none;
+            }
+        }
+
+        > .form-control,
+        > .form-select {
+            height: 40px;
+            padding: 0 12px !important;
+            line-height: 1.25;
+
+            &::placeholder {
+                color: var(--wg-muted) !important;
+            }
+        }
+
+        > textarea.form-control {
+            height: auto;
+            min-height: 88px;
+            padding: 10px 12px !important;
+            line-height: 1.45;
+        }
+
+        > .form-text,
+        > small {
+            order: 1;
+        }
+    }
+}

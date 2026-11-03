@@ -20,12 +20,21 @@
     let containerElement: HTMLElement | null = $state(null)
     let tabsElement: HTMLElement | null = $state(null)
 
+    // The app shell's topbar is sticky, so the section tabs stick below it
+    function stickyOffset(): number {
+        const value = getComputedStyle(document.documentElement)
+            .getPropertyValue('--wg-topbar-height')
+            .trim()
+        return Number.parseFloat(value) || 0
+    }
+
     function updateActiveSectionFromScroll() {
         if (!containerElement || !tabsElement) {
             return
         }
 
-        showSectionLinks = tabsElement.getBoundingClientRect().top <= 0
+        showSectionLinks =
+            tabsElement.getBoundingClientRect().top <= stickyOffset() + 1
 
         const tabsBottomInViewport = showSectionLinks
             ? tabsElement.getBoundingClientRect().bottom
@@ -131,13 +140,11 @@
                 : 'is-hidden'}"
         >
             <nav class="sectioned-form-tabs" bind:this={tabsElement}>
-                <div class="nav nav-pills gap-2 p-2 overflow-x-auto">
+                <div class="tabs-inner">
                     {#each sections as section (section.id)}
                         <a
                             href={`#${section.id}-heading`}
-                            class="nav-link {activeSection === section.id
-                                ? 'active'
-                                : ''}"
+                            class:active={activeSection === section.id}
                             onclick={event => {
                                 event.preventDefault()
                                 scrollToSection(section.id)
@@ -157,18 +164,19 @@
     </div>
 </div>
 
-<style>
+<style lang="scss">
     .sectioned-form-container {
         display: flex;
         flex-direction: column;
+        min-width: 0;
     }
 
     .sectioned-form-tabs-slot {
         position: sticky;
-        top: 0;
+        top: var(--wg-topbar-height, 0px);
         z-index: 10;
-        height: 60px;
-        margin-bottom: -60px;
+        height: 52px;
+        margin-bottom: -52px;
         transition: opacity 120ms ease-out;
     }
 
@@ -183,15 +191,50 @@
     }
 
     .sectioned-form-tabs {
-        border-bottom: 1px solid var(--bs-border-color);
-        background: var(--bs-body-bg);
-        transition: opacity 120ms ease;
+        padding: 8px 0;
+        background: color-mix(in oklch, var(--wg-bg) 85%, transparent);
+        backdrop-filter: blur(10px);
+    }
 
-        flex-wrap: nowrap;
+    .tabs-inner {
+        display: flex;
+        gap: 4px;
+        padding: 4px;
+        width: fit-content;
+        max-width: 100%;
+        overflow-x: auto;
         white-space: nowrap;
+        background: var(--wg-surface2);
+        border-radius: 11px;
+        scrollbar-width: none;
+
+        a {
+            display: inline-flex;
+            align-items: center;
+            height: 28px;
+            padding: 0 12px;
+            border-radius: 8px;
+            color: var(--wg-muted);
+            font: 500 13px var(--wg-sans);
+            text-decoration: none;
+            flex: none;
+
+            &:hover {
+                color: var(--wg-text);
+            }
+
+            &.active {
+                background: var(--wg-surface);
+                color: var(--wg-text);
+                box-shadow:
+                    0 1px 2px rgba(0, 0, 0, 0.08),
+                    0 0 0 1px var(--wg-line);
+            }
+        }
     }
 
     .sectioned-form-content {
         flex: 1;
+        min-width: 0;
     }
 </style>

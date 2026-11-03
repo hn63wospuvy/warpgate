@@ -1,8 +1,24 @@
 <script lang="ts">
+    import {
+        BookKey,
+        FolderTree,
+        KeyRound,
+        Ruler,
+        Server,
+        SlidersHorizontal,
+        Ticket,
+        Users,
+        Vault,
+    } from '@lucide/svelte'
     import NavListItem from 'common/NavListItem.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import { serverInfo } from 'gateway/lib/store'
+    import { router } from 'svelte-spa-router'
     import { wrap } from 'svelte-spa-router/wrap'
     import SidebarNavContainer from './SidebarNavContainer.svelte'
+    import './ui/forms.scss'
+
+    const isIndex = $derived(/^\/config\/?$/.test(router.location))
 
     const routes = {
         '/targets/create/:kind': wrap({
@@ -88,96 +104,97 @@
     }
 </script>
 
-<SidebarNavContainer {routes} prefix="/config">
-    {#snippet navItems(sidebarMode)}
-        <NavListItem
-            class="mb-2"
-            title="Targets"
-            description="Destinations for users to connect to"
-            href="/config/targets"
-            small={sidebarMode}
+<div class="wg-config">
+    {#if isIndex}
+        <PageHeader
+            title="Configuration"
+            subtitle="Targets, people, credentials and instance-wide settings."
         />
+    {/if}
 
-        <NavListItem
-            class="mb-2"
-            title="Target groups"
-            description="Organize targets into groups"
-            href="/config/target-groups"
-            small={sidebarMode}
-        />
+    <SidebarNavContainer {routes} prefix="/config">
+        {#snippet navItems(sidebarMode)}
+            <NavListItem
+                title="Targets"
+                description="Servers, databases and web apps behind Warpgate"
+                href="/config/targets"
+                icon={Server}
+                small={sidebarMode}
+            />
 
-        <NavListItem
-            class="mb-2"
-            title="Users"
-            description="Manage accounts and credentials"
-            href="/config/users"
-            small={sidebarMode}
-        />
+            <NavListItem
+                title="Target groups"
+                description="Organize targets into groups"
+                href="/config/target-groups"
+                icon={FolderTree}
+                small={sidebarMode}
+            />
 
-        <NavListItem
-            class="mb-2"
-            title="Access roles"
-            description="Grant users access to roles"
-            href="/config/access-roles"
-            small={sidebarMode}
-        />
+            <NavListItem
+                title="Users & roles"
+                description="Accounts, credentials, access roles and admin roles"
+                href="/config/users"
+                icon={Users}
+                small={sidebarMode}
+            />
 
-        <NavListItem
-            class="mb-2"
-            title="Admin roles"
-            description="Grant users access to the admin UI"
-            href="/config/admin-roles"
-            small={sidebarMode}
-        />
+            <NavListItem
+                title="Tickets"
+                description={$serverInfo?.ticketSelfServiceEnabled
+                    ? 'Access credentials — users can request tickets from their profile'
+                    : 'Temporary access to one target'}
+                href="/config/tickets"
+                icon={Ticket}
+                small={sidebarMode}
+            />
 
-        <NavListItem
-            class="mb-2"
-            title="Tickets"
-            description={$serverInfo?.ticketSelfServiceEnabled
-                ? 'Access credentials — users can request tickets from their profile'
-                : 'Temporary access credentials'}
-            href="/config/tickets"
-            small={sidebarMode}
-        />
+            <NavListItem
+                title="SSH keys"
+                description="Own keys and known hosts"
+                href="/config/ssh"
+                icon={KeyRound}
+                small={sidebarMode}
+            />
 
-        <NavListItem
-            class="mb-2"
-            title="SSH keys"
-            description="Own keys and known hosts"
-            href="/config/ssh"
-            small={sidebarMode}
-        />
+            <NavListItem
+                title="Policies"
+                description="Edit auth policies"
+                href="/config/policies"
+                icon={Ruler}
+                small={sidebarMode}
+            />
 
-        <NavListItem
-            class="mb-2"
-            title="Policies"
-            description="Edit auth policies"
-            href="/config/policies"
-            small={sidebarMode}
-        />
+            <NavListItem
+                title="Global parameters"
+                description="Change instance-wide settings"
+                href="/config/parameters"
+                icon={SlidersHorizontal}
+                small={sidebarMode}
+            />
 
-        <NavListItem
-            class="mb-2"
-            title="Global parameters"
-            description="Change instance-wide settings"
-            href="/config/parameters"
-            small={sidebarMode}
-        />
+            <NavListItem
+                title="LDAP servers"
+                description="Connect to directory services"
+                href="/config/ldap-servers"
+                icon={BookKey}
+                small={sidebarMode}
+            />
 
-        <NavListItem
-            class="mb-2"
-            title="LDAP servers"
-            description="Connect to directory services"
-            href="/config/ldap-servers"
-            small={sidebarMode}
-        />
+            <NavListItem
+                title="Secret backends"
+                description="Vault / OpenBao connections"
+                href="/config/secret-backends"
+                icon={Vault}
+                small={sidebarMode}
+            />
+        {/snippet}
+    </SidebarNavContainer>
+</div>
 
-        <NavListItem
-            class="mb-2"
-            title="Secret backends"
-            description="Vault / OpenBao connections"
-            href="/config/secret-backends"
-            small={sidebarMode}
-        />
-    {/snippet}
-</SidebarNavContainer>
+<style>
+    .wg-config {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+</style>
