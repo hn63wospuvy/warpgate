@@ -6,6 +6,8 @@
         Link2,
         ScrollText,
         Unlink,
+        UserCheck,
+        UserX,
     } from '@lucide/svelte'
     import {
         Alert,
@@ -64,6 +66,7 @@
     let roleIsAllowed: Record<string, boolean> = $state({})
 
     // Modal states
+    let showDisableModal = $state(false)
     let showExpiryModal = $state(false)
     let editingRole: UserRoleAssignmentResponse | null = $state(null)
     let expiryDate: string | null = $state(null)
@@ -145,6 +148,29 @@
             error = null
         } catch (err) {
             error = await stringifyError(err)
+        }
+    }
+
+    /**
+     * Flips only the disabled flag, sending the last saved copy of the user so
+     * that unsaved edits elsewhere on the page are neither saved nor lost.
+     */
+    async function setDisabled(disabled: boolean) {
+        if (!user) {
+            return
+        }
+        try {
+            const saved = await api.getUser({ id: params.id })
+            const updated = await api.updateUser({
+                id: params.id,
+                userDataRequest: { ...saved, disabled },
+            })
+            user.disabled = updated.disabled
+            error = null
+        } catch (err) {
+            error = await stringifyError(err)
+        } finally {
+            showDisableModal = false
         }
     }
 
@@ -331,12 +357,34 @@
                 <div class="user-head-text">
                     <PageHeader
                         title={user.username}
-                        subtitle={user.ldapServerId
-                            ? 'User · linked to LDAP'
-                            : 'User'}
-                    />
+                        subtitle={[
+                            'User',
+                            user.email,
+                            user.ldapServerId ? 'linked to LDAP' : undefined,
+                        ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                    >
+                        {#snippet actions()}
+                            {#if user?.disabled}
+                                <StatusPill
+                                    tone="danger"
+                                    title="This user cannot sign in"
+                                >
+                                    Disabled
+                                </StatusPill>
+                            {/if}
+                        {/snippet}
+                    </PageHeader>
                 </div>
             </div>
+
+            {#if user.disabled}
+                <Alert color="warning">
+                    This user is disabled and cannot sign in or use any of their
+                    credentials, API tokens or tickets.
+                </Alert>
+            {/if}
 
             {#if error}
                 <Alert color="danger">{error}</Alert>
@@ -387,6 +435,20 @@
                     <FormGroup floating label="Description" class="mb-0">
                         <Input bind:value={user.description} />
                     </FormGroup>
+
+                    <FormGroup floating label="Email" class="mb-0">
+                        <Input
+                            type="email"
+                            autocomplete="off"
+                            placeholder="alice@example.com"
+                            bind:value={user.email}
+                        />
+                    </FormGroup>
+                    {#if user.ldapServerId}
+                        <div class="muted">
+                            Synced from LDAP when the directory provides one.
+                        </div>
+                    {/if}
                 </Section>
 
                 <Section
@@ -568,6 +630,26 @@
                     </a>
                 {/snippet}
 
+                {#if user.disabled}
+                    <AsyncButton
+                        color="secondary"
+                        click={() => setDisabled(false)}
+                        disabled={!$adminPermissions.usersEdit}
+                    >
+                        <UserCheck size={15} />
+                        Enable user
+                    </AsyncButton>
+                {:else}
+                    <Button
+                        color="secondary"
+                        disabled={!$adminPermissions.usersEdit}
+                        on:click={() => (showDisableModal = true)}
+                    >
+                        <UserX size={15} />
+                        Disable user
+                    </Button>
+                {/if}
+
                 <AsyncButton
                     color="danger"
                     click={remove}
@@ -587,6 +669,43 @@
         {/if}
     </Loadable>
 </div>
+
+<!-- Disable confirmation -->
+<Modal
+    class="wg-config"
+    isOpen={showDisableModal}
+    toggle={() => (showDisableModal = false)}
+>
+    <ModalHeader toggle={() => (showDisableModal = false)}>
+        Disable {user?.username}?
+    </ModalHeader>
+    <ModalBody>
+        <p>
+            All of this user's active sessions will be ended immediately, on
+            every node.
+        </p>
+        <p class="mb-0">
+            Until re-enabled, they can't sign in with any credential, and their
+            API tokens and tickets stop working. Nothing is deleted.
+        </p>
+    </ModalBody>
+    <ModalFooter>
+        <Button
+            class="modal-button"
+            color="secondary"
+            on:click={() => (showDisableModal = false)}
+        >
+            Cancel
+        </Button>
+        <AsyncButton
+            color="danger"
+            class="modal-button"
+            click={() => setDisabled(true)}
+        >
+            Disable user
+        </AsyncButton>
+    </ModalFooter>
+</Modal>
 
 <!-- Expiry Modal -->
 <Modal

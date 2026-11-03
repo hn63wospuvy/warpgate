@@ -159,6 +159,9 @@ pub struct User {
     pub rate_limit_bytes_per_second: Option<i64>,
     pub ldap_server_id: Option<Uuid>,
     pub allowed_ip_ranges: Option<Vec<WarpgateIpNet>>,
+    pub email: Option<String>,
+    /// A disabled user cannot authenticate through any protocol.
+    pub disabled: bool,
 }
 
 #[derive(Debug, Clone, Object)]

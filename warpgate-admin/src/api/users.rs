@@ -23,6 +23,8 @@ use crate::api::common::case_insensitive_search;
 struct CreateUserRequest {
     username: String,
     description: Option<String>,
+    /// Empty or absent means no email.
+    email: Option<String>,
 }
 
 #[derive(Object)]
@@ -32,6 +34,11 @@ struct UserDataRequest {
     description: Option<String>,
     rate_limit_bytes_per_second: Option<u32>,
     allowed_ip_ranges: Option<Vec<String>>,
+    /// Empty or absent clears the email.
+    email: Option<String>,
+    /// Absent leaves the flag unchanged. Disabling a user ends all of their
+    /// sessions; a disabled user cannot authenticate in any way.
+    disabled: Option<bool>,
 }
 
 #[derive(ApiResponse)]
@@ -65,7 +72,10 @@ impl ListApi {
         let mut users = User::Entity::find().order_by_asc(User::Column::Username);
 
         if let Some(ref search) = *search {
-            users = users.filter(case_insensitive_search(search, [User::Column::Username]));
+            users = users.filter(case_insensitive_search(
+                search,
+                [User::Column::Username, User::Column::Email],
+            ));
         }
 
         let users = users.all(db).await.map_err(WarpgateError::from)?;
@@ -105,6 +115,15 @@ impl ListApi {
             )));
         }
 
+        let email = match User::normalize_email(body.email.as_deref()) {
+            Ok(email) => email,
+            Err(reason) => {
+                return Ok(CreateUserResponse::BadRequest(invalid_field(
+                    "email", reason,
+                )));
+            }
+        };
+
         let values = User::ActiveModel {
             id: Set(Uuid::new_v4()),
             username: Set(body.username.clone()),
@@ -116,6 +135,8 @@ impl ListApi {
             ldap_server_id: Set(None),
             ldap_object_uuid: Set(None),
             allowed_ip_ranges: Set(serde_json::Value::Null),
+            email: Set(email),
+            disabled: Set(false),
         };
 
         let user = values.insert(db).await.map_err(WarpgateError::from)?;
@@ -288,9 +309,29 @@ impl DetailApi {
             None => serde_json::Value::Null,
         };
 
+        let email = match User::normalize_email(body.email.as_deref()) {
+            Ok(email) => email,
+            Err(reason) => {
+                return Ok(UpdateUserResponse::BadRequest(invalid_field(
+                    "email", reason,
+                )));
+            }
+        };
+
+        let was_disabled = user.disabled;
+        let disabled = body.disabled.unwrap_or(was_disabled);
+        let actor_user_id = admin.auth.user_id();
+        if disabled && !was_disabled && user.id == actor_user_id {
+            return Ok(UpdateUserResponse::BadRequest(bad_request(
+                "You cannot disable your own account",
+            )));
+        }
+
         let mut model: User::ActiveModel = user.into();
 
         model.username = Set(body.username.clone());
+        model.email = Set(email);
+        model.disabled = Set(disabled);
         model.description = Set(body.description.clone().unwrap_or_default());
         model.credential_policy =
             Set(serde_json::to_value(body.credential_policy.clone())
@@ -298,6 +339,30 @@ impl DetailApi {
         model.rate_limit_bytes_per_second = Set(body.rate_limit_bytes_per_second.map(i64::from));
         model.allowed_ip_ranges = Set(allowed_ip_ranges);
         let user = model.update(db).await?;
+
+        if disabled != was_disabled {
+            if disabled {
+                AuditEvent::UserDisabled {
+                    user_id: user.id,
+                    username: user.username.clone(),
+                    actor_user_id,
+                }
+                .emit();
+                // The flag is already stored, so nothing can authenticate as
+                // this user any more; now end what's already open, everywhere.
+                admin
+                    .services()
+                    .close_sessions(SessionsFilter::User { user_id: user.id })
+                    .await?;
+            } else {
+                AuditEvent::UserEnabled {
+                    user_id: user.id,
+                    username: user.username.clone(),
+                    actor_user_id,
+                }
+                .emit();
+            }
+        }
 
         warpgate_core::rate_limiting::apply_new_rate_limits(
             &admin.services().rate_limiter_registry,
@@ -421,6 +486,7 @@ impl DetailApi {
         let username = &user.username;
         let mut ldap_server_id = None;
         let mut ldap_object_uuid = None;
+        let mut ldap_email = None;
 
         for ldap_server in ldap_servers {
             let ldap_config = warpgate_ldap::LdapConfig::try_from(&ldap_server)?;
@@ -429,6 +495,9 @@ impl DetailApi {
                 Ok(Some(ldap_user)) => {
                     ldap_server_id = Some(ldap_server.id);
                     ldap_object_uuid = Some(ldap_user.object_uuid);
+                    ldap_email = User::normalize_email(ldap_user.email.as_deref())
+                        .ok()
+                        .flatten();
                     break;
                 }
                 Ok(None) => (),
@@ -447,6 +516,10 @@ impl DetailApi {
         let mut model: User::ActiveModel = user.into();
         model.ldap_server_id = Set(ldap_server_id);
         model.ldap_object_uuid = Set(ldap_object_uuid);
+        // Once linked, LDAP is the email's source of truth.
+        if ldap_email.is_some() {
+            model.email = Set(ldap_email);
+        }
         let user = model.update(db).await?;
 
         Ok(AutoLinkUserToLdapResponse::Ok(Json(user.try_into()?)))

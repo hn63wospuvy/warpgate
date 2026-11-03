@@ -529,6 +529,8 @@ mod tests {
             ldap_server_id: Set(None),
             ldap_object_uuid: Set(None),
             allowed_ip_ranges: Set(serde_json::Value::Null),
+            email: Set(None),
+            disabled: Set(false),
         }
         .insert(&db)
         .await
@@ -608,6 +610,187 @@ mod tests {
                 .uses_left,
             Some(0),
         );
+    }
+
+    /// Disabling a user shuts every credential-to-identity path at once:
+    /// tickets, API tokens, interactive credentials, auth state creation and
+    /// target authorization (which already-authenticated sessions go through).
+    /// Re-enabling restores all of them; nothing was deleted.
+    #[cfg(feature = "sqlite")]
+    #[tokio::test]
+    async fn a_disabled_user_cannot_authenticate_anywhere() {
+        use std::sync::Arc;
+
+        use sea_orm::ActiveModelTrait;
+        use sea_orm::ActiveValue::Set;
+        use warpgate_common::helpers::hash::hash_password;
+
+        use crate::auth_state_store::{AuthStateStore, vet_credential_bearer};
+        use crate::{ConfigProviderEnum, DatabaseConfigProvider};
+
+        let (db, login_protection, target, _ticket_id, secret) = ticket_fixture(false, None).await;
+        let user = e::User::Entity::find()
+            .filter(e::User::Column::Username.eq("alice"))
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+
+        e::PasswordCredential::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            user_id: Set(user.id),
+            argon_hash: Set(hash_password("hunter2")),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let role_id = Uuid::new_v4();
+        e::Role::ActiveModel {
+            id: Set(role_id),
+            name: Set("ops".into()),
+            description: Set(String::new()),
+            is_default: Set(false),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        e::UserRoleAssignment::ActiveModel {
+            user_id: Set(user.id),
+            role_id: Set(role_id),
+            granted_at: Set(None),
+            expires_at: Set(None),
+            revoked_at: Set(None),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        e::TargetRoleAssignment::ActiveModel {
+            target_id: Set(target.id),
+            role_id: Set(role_id),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        e::ApiToken::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            user_id: Set(user.id),
+            label: Set("t".into()),
+            secret_hash: Set(hash_secret("api-t0ken")),
+            created: Set(OffsetDateTime::now_utc()),
+            expiry: Set(OffsetDateTime::now_utc() + time::Duration::days(1)),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+
+        let provider = DatabaseConfigProvider::new(&db);
+        let provider_enum: Arc<ConfigProviderEnum> =
+            Arc::new(DatabaseConfigProvider::new(&db).into());
+        let password = AuthCredential::Password("hunter2".to_string().into());
+
+        let set_disabled = |disabled: bool| {
+            let db = db.clone();
+            async move {
+                e::User::ActiveModel {
+                    id: Set(user.id),
+                    disabled: Set(disabled),
+                    ..Default::default()
+                }
+                .update(&db)
+                .await
+                .unwrap()
+            }
+        };
+
+        for disabled in [false, true, false] {
+            let model = set_disabled(disabled).await;
+            let allowed = !disabled;
+            let user_config = User::try_from(model).unwrap();
+            assert_eq!(user_config.disabled, disabled);
+
+            assert_eq!(
+                validate_ticket(&db, &login_protection, &secret, None, Protocol::Http)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                allowed,
+                "ticket (disabled={disabled})"
+            );
+            assert_eq!(
+                provider
+                    .validate_api_token("api-t0ken")
+                    .await
+                    .unwrap()
+                    .is_some(),
+                allowed,
+                "API token (disabled={disabled})"
+            );
+            assert_eq!(
+                provider
+                    .validate_credential("alice", &password)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                allowed,
+                "password (disabled={disabled})"
+            );
+            assert_eq!(
+                provider
+                    .get_credential_policy("alice", &[CredentialKind::Password])
+                    .await
+                    .unwrap()
+                    .is_some(),
+                allowed,
+                "credential policy (disabled={disabled})"
+            );
+            assert_eq!(
+                vet_credential_bearer(&login_protection, &user_config, None)
+                    .await
+                    .unwrap(),
+                allowed,
+                "bearer vetting (disabled={disabled})"
+            );
+            assert_eq!(
+                AuthStateStore::resolve_user_and_policy(
+                    &provider_enum,
+                    &login_protection,
+                    "alice",
+                    Protocol::Ssh,
+                    &[CredentialKind::Password],
+                    None,
+                    None,
+                )
+                .await
+                .is_ok(),
+                allowed,
+                "auth state creation (disabled={disabled})"
+            );
+            assert_eq!(
+                provider
+                    .authorize_target_by_id(user.id, target.id)
+                    .await
+                    .unwrap(),
+                allowed,
+                "target authorization by id (disabled={disabled})"
+            );
+            assert_eq!(
+                provider
+                    .authorize_target("alice", &target.name)
+                    .await
+                    .unwrap(),
+                allowed,
+                "target authorization by name (disabled={disabled})"
+            );
+            assert_eq!(
+                provider
+                    .authorized_target_ids(user.id)
+                    .await
+                    .unwrap()
+                    .contains(&target.id),
+                allowed,
+                "authorized target ids (disabled={disabled})"
+            );
+        }
     }
 
     /// Two presentations of a 1-use ticket race on the spend; only one may be

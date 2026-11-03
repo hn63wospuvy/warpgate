@@ -115,6 +115,8 @@ impl From<AdminPermissionSet> for AdminPermissions {
 pub struct Info {
     version: Option<String>,
     username: Option<String>,
+    /// The authenticated user's own email, if set (not for tickets).
+    email: Option<String>,
     selected_target: Option<String>,
     external_host: Option<String>,
     external_hosts: Option<ExternalHostsInfo>,
@@ -229,6 +231,15 @@ impl Api {
             _ => (false, false),
         };
 
+        let email = match auth_ctx.as_ref().and_then(|ctx| ctx.auth.as_full_user()) {
+            Some(user) => warpgate_db_entities::User::Entity::find_by_id(user.user_id())
+                .one(&ctx.services().db)
+                .await
+                .context("loading user")?
+                .and_then(|user| user.email),
+            None => None,
+        };
+
         let has_ldap = LdapServer::Entity::find()
             .one(&ctx.services().db)
             .await
@@ -312,6 +323,7 @@ impl Api {
             username: auth_ctx
                 .as_ref()
                 .and_then(|auth_ctx| auth_ctx.auth.username().map(ToString::to_string)),
+            email,
             selected_target: session.get_target_name(),
             external_host,
             password_login_mode: parameters.password_login_mode,

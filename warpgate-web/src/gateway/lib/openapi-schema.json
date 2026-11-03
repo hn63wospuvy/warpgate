@@ -3172,6 +3172,10 @@
           "username": {
             "type": "string"
           },
+          "email": {
+            "type": "string",
+            "description": "The authenticated user's own email, if set (not for tickets)."
+          },
           "selected_target": {
             "type": "string"
           },

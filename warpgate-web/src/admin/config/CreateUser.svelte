@@ -11,12 +11,14 @@
 
     let error: string | null = $state(null)
     let username = $state('')
+    let email = $state('')
 
     async function create() {
         try {
             const user = await api.createUser({
                 createUserRequest: {
                     username,
+                    email: email.trim() || undefined,
                 },
             })
             replace(`/config/users/${user.id}`)
@@ -57,6 +59,16 @@
                     required
                     placeholder="e.g. alice"
                     bind:value={username}
+                >
+            </FormGroup>
+
+            <FormGroup floating label="Email (optional)" class="mb-0">
+                <input
+                    class="form-control"
+                    type="email"
+                    autocomplete="off"
+                    placeholder="e.g. alice@example.com"
+                    bind:value={email}
                 >
             </FormGroup>
 

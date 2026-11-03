@@ -31,6 +31,9 @@ pub struct DatabaseConfigProvider {
 
 /// Joins active (non-revoked, non-expired) user role assignments to target
 /// role assignments; callers add the authorization predicates and selection.
+///
+/// Assignments held by a disabled user are never active, so a disabled user is
+/// authorized for nothing — whatever credential or session got them this far.
 fn active_role_assignment_query() -> sea_orm::sea_query::SelectStatement {
     Query::select()
         .from(entities::UserRoleAssignment::Entity)
@@ -48,6 +51,22 @@ fn active_role_assignment_query() -> sea_orm::sea_query::SelectStatement {
         .cond_where(entities::UserRoleAssignment::Entity::active_condition(
             entities::UserRoleAssignment::Entity.into_iden(),
         ))
+        .and_where(
+            Expr::col((
+                entities::UserRoleAssignment::Entity,
+                entities::UserRoleAssignment::Column::UserId,
+            ))
+            .in_subquery(
+                Query::select()
+                    .column((entities::User::Entity, entities::User::Column::Id))
+                    .from(entities::User::Entity)
+                    .and_where(
+                        Expr::col((entities::User::Entity, entities::User::Column::Disabled))
+                            .eq(false),
+                    )
+                    .to_owned(),
+            ),
+        )
         .to_owned()
 }
 
@@ -195,6 +214,19 @@ impl DatabaseConfigProvider {
             removed,
         } = reconcile_ldap_ssh_keys(db, user_id, desired).await?;
 
+        // LDAP is the email's source of truth for a linked user; an entry
+        // without one leaves the stored address alone.
+        if let Some(email) = entities::User::normalize_email(ldap_user.email.as_deref())
+            .ok()
+            .flatten()
+        {
+            entities::User::Entity::update_many()
+                .col_expr(entities::User::Column::Email, Expr::value(Some(email)))
+                .filter(entities::User::Column::Id.eq(user_id))
+                .exec(db)
+                .await?;
+        }
+
         info!(
             "Synced SSH keys from LDAP for {}: {unchanged} unchanged, {added} added, {removed} removed",
             ldap_user.username,
@@ -219,6 +251,7 @@ impl DatabaseConfigProvider {
 
         let mut ldap_server_id = None;
         let mut ldap_object_uuid = None;
+        let mut ldap_email = None;
 
         for ldap_server in ldap_servers {
             let ldap_config = warpgate_ldap::LdapConfig::try_from(&ldap_server).map_err(|e| {
@@ -237,6 +270,9 @@ impl DatabaseConfigProvider {
                     );
                     ldap_server_id = Some(ldap_server.id);
                     ldap_object_uuid = Some(ldap_user.object_uuid);
+                    ldap_email = entities::User::normalize_email(ldap_user.email.as_deref())
+                        .ok()
+                        .flatten();
                     break;
                 }
                 Ok(None) => {
@@ -283,6 +319,14 @@ impl DatabaseConfigProvider {
             ldap_server_id: Set(ldap_server_id),
             ldap_object_uuid: Set(ldap_object_uuid),
             allowed_ip_ranges: Set(serde_json::Value::Null),
+            // LDAP is the source of truth when linked; otherwise the address
+            // the identity provider vouched for.
+            email: Set(ldap_email.or_else(|| {
+                entities::User::normalize_email(Some(&credential.email))
+                    .ok()
+                    .flatten()
+            })),
+            disabled: Set(false),
         }
         .insert(db)
         .await?;
@@ -415,6 +459,11 @@ impl ConfigProvider for DatabaseConfigProvider {
             error!("Selected user not found: {}", username);
             return Ok(None);
         };
+
+        if user_model.disabled {
+            warn!("Selected user is disabled: {}", username);
+            return Ok(None);
+        }
 
         let user = user_model.load_details(db).await?;
 
@@ -589,6 +638,12 @@ impl ConfigProvider for DatabaseConfigProvider {
             error!("Selected user not found: {}", username);
             return Ok(None);
         };
+
+        // No credential of a disabled user is valid, whichever path submits it.
+        if user_model.disabled {
+            warn!("Credential presented for a disabled user: {}", username);
+            return Ok(None);
+        }
 
         // Sync SSH keys from LDAP if user is linked
         if matches!(client_credential, AuthCredential::PublicKey { .. })
@@ -1015,6 +1070,12 @@ impl ConfigProvider for DatabaseConfigProvider {
                 "No user matching the API token".into(),
             ));
         };
+
+        // The token stays stored, but doesn't authenticate while its user is disabled.
+        if user.disabled {
+            warn!("API token presented for a disabled user: {}", user.username);
+            return Ok(None);
+        }
 
         Ok(Some(user.try_into()?))
     }

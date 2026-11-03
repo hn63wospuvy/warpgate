@@ -39,13 +39,19 @@
 
 <a
     class="list-group-item list-group-item-action"
+    class:disabled-user={user.disabled}
     href="/config/users/{user.id}"
     use:link
 >
     <div class="row-lead">
         <Avatar name={user.username} />
         <div class="row-text">
-            <div class="row-title">{user.username}</div>
+            <div class="row-title">
+                {user.username}
+                {#if user.email}
+                    <span class="email"> · {user.email}</span>
+                {/if}
+            </div>
             {#if user.description}
                 <div class="row-desc">{user.description}</div>
             {/if}
@@ -64,7 +70,11 @@
     {#if signIn}
         <div class="row-meta">{signIn}</div>
     {/if}
-    {#if locked}
+    {#if user.disabled}
+        <StatusPill tone="danger" title="This user cannot sign in">
+            Disabled
+        </StatusPill>
+    {:else if locked}
         <StatusPill tone="warn" title="Locked by login protection">
             Locked
         </StatusPill>
@@ -72,3 +82,15 @@
         <StatusPill tone="ok">Active</StatusPill>
     {/if}
 </a>
+
+<style lang="scss">
+    .email {
+        font-weight: 400;
+        color: var(--wg-muted);
+    }
+
+    .disabled-user :global(.avatar),
+    .disabled-user .row-title {
+        opacity: 0.6;
+    }
+</style>

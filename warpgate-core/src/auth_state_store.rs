@@ -72,8 +72,8 @@ pub fn check_ip_allowed(
 
 /// Vets a user resolved from a non-interactive credential — a ticket, an API
 /// token, a Kubernetes transport credential — against the account-status checks
-/// an interactive login goes through: account lockout and the user's IP
-/// allow-list. Callers check the source IP against login protection ahead of
+/// an interactive login goes through: the disabled flag, account lockout and the
+/// user's IP allow-list. Callers check the source IP against login protection ahead of
 /// their credential lookup, so that a blocked caller can't use it as an
 /// existence oracle.
 ///
@@ -84,6 +84,13 @@ pub async fn vet_credential_bearer(
     user: &User,
     remote_ip: Option<IpAddr>,
 ) -> Result<bool, WarpgateError> {
+    if user.disabled {
+        tracing::warn!(
+            "Credential presented for a disabled user: {}",
+            user.username
+        );
+        return Ok(false);
+    }
     if login_protection
         .check_user_locked(&user.username)
         .await?
@@ -240,6 +247,21 @@ impl AuthStateStore {
             .await;
             return Err(WarpgateError::UserNotFound(username.into()));
         };
+
+        // A disabled account is reported exactly like an unknown one, so a
+        // login attempt can't tell the two apart.
+        if user.disabled {
+            tracing::warn!("Login attempt for a disabled user: {}", user.username);
+            record_unknown_user_attempt(
+                login_protection,
+                username,
+                protocol,
+                remote_ip,
+                rate_limit_credential_type,
+            )
+            .await;
+            return Err(WarpgateError::UserNotFound(username.into()));
+        }
 
         check_ip_allowed(user.allowed_ip_ranges.as_ref(), remote_ip, username)?;
 
@@ -429,6 +451,8 @@ mod tests {
             rate_limit_bytes_per_second: None,
             ldap_server_id: None,
             allowed_ip_ranges: None,
+            email: None,
+            disabled: false,
         }
     }
 
