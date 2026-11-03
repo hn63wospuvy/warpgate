@@ -8,7 +8,7 @@ use warpgate_common::encryption::{Keyring, env_keyring};
 use warpgate_common::{
     SshHostKeyKind, StoredSecrets, TargetOptions, WarpgateError, emit_runtime_warning,
 };
-use warpgate_db_entities::{Parameters, SecretBackend, SshClientKey, Target};
+use warpgate_db_entities::{AiProvider, Parameters, SecretBackend, SshClientKey, Target};
 
 use crate::cluster::alive_nodes;
 
@@ -194,6 +194,12 @@ async fn probe_undecryptable(db: &DatabaseConnection) -> Result<Vec<String>, War
         }
     }
 
+    for provider in AiProvider::Entity::find().all(db).await? {
+        if !provider.api_key.clone().all_decryptable() {
+            undecryptable.push(format!("AI provider `{}`", provider.name));
+        }
+    }
+
     let parameters = Parameters::Entity::get(db).await?;
     for (kind, key) in [
         (SshHostKeyKind::Ed25519, &parameters.ssh_host_key_ed25519),
@@ -253,6 +259,15 @@ async fn rewrite_all(db: &DatabaseConnection) -> Result<usize, WarpgateError> {
         if matches!(auth.reencrypt_all(), Ok(true)) {
             let mut model: SecretBackend::ActiveModel = backend.into();
             model.auth = Set(auth);
+            rewritten += update_unless_deleted(model.update(db).await)?;
+        }
+    }
+
+    for provider in AiProvider::Entity::find().all(db).await? {
+        let mut api_key = provider.api_key.clone();
+        if matches!(api_key.reencrypt_all(), Ok(true)) {
+            let mut model: AiProvider::ActiveModel = provider.into();
+            model.api_key = Set(api_key);
             rewritten += update_unless_deleted(model.update(db).await)?;
         }
     }

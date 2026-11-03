@@ -286,6 +286,12 @@ pub struct Model {
     pub ssh_host_key_rsa: StoredSecret,
     #[sea_orm(column_type = "Text")]
     pub logo: Option<String>, // data URI
+    /// The web SSH AI assistant is available
+    pub ai_enabled: bool,
+    /// Users may let the assistant run safe commands without review
+    pub ai_allow_auto_run: bool,
+    /// Terminal screen and command output may be sent to the AI provider
+    pub ai_send_terminal_output: bool,
 }
 
 impl Model {
@@ -505,6 +511,9 @@ mod tests {
             ssh_host_key_ed25519: StoredSecret::default(),
             ssh_host_key_rsa: StoredSecret::default(),
             logo: None,
+            ai_enabled: false,
+            ai_allow_auto_run: true,
+            ai_send_terminal_output: true,
         }
     }
 

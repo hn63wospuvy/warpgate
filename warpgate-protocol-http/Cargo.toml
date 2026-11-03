@@ -33,6 +33,7 @@ tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
 warpgate-admin = { path = "../warpgate-admin", default-features = false }
+warpgate-ai = { path = "../warpgate-ai" }
 warpgate-aws = { path = "../warpgate-aws", default-features = false }
 warpgate-ca = { path = "../warpgate-ca", default-features = false }
 warpgate-common = { path = "../warpgate-common", default-features = false }
