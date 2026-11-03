@@ -8023,6 +8023,11 @@
           },
           "default_database_name": {
             "type": "string"
+          },
+          "production": {
+            "type": "boolean",
+            "description": "Marks a production database: the web database console asks for an explicit\nconfirmation before running a statement that is not read-only.",
+            "default": false
           }
         }
       },
@@ -8255,6 +8260,11 @@
           },
           "protocol_version": {
             "$ref": "#/components/schemas/PostgresProtocolVersion"
+          },
+          "production": {
+            "type": "boolean",
+            "description": "Marks a production database: the web database console asks for an explicit\nconfirmation before running a statement that is not read-only.",
+            "default": false
           }
         }
       },

@@ -27,6 +27,7 @@ members = [
     "warpgate-sso",
     "warpgate-web",
     "warpgate-web-clients-common",
+    "warpgate-web-db",
     "warpgate-web-desktop",
     "warpgate-web-ssh",
 ]

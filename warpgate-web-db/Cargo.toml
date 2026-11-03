@@ -1,0 +1,30 @@
+[package]
+name = "warpgate-web-db"
+version = "0.30.3"
+description = "Browser database console (MySQL / PostgreSQL) sessions: admission, one upstream sqlx connection per session, statement classification and execution."
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+data-encoding.workspace = true
+futures.workspace = true
+poem-openapi.workspace = true
+rustls = { workspace = true, features = ["aws_lc_rs"] }
+rustls-native-certs = { version = "0.8", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["mysql", "postgres", "runtime-tokio"] }
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+warpgate-aws = { path = "../warpgate-aws", default-features = false }
+warpgate-common = { path = "../warpgate-common", default-features = false }
+warpgate-core = { path = "../warpgate-core", default-features = false }
+warpgate-tls = { path = "../warpgate-tls", default-features = false }
+warpgate-web-clients-common = { path = "../warpgate-web-clients-common" }
+
+[dev-dependencies]
+async-trait.workspace = true

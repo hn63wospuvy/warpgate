@@ -1609,6 +1609,330 @@
         ],
         "operationId": "delete_web_desktop_session"
       }
+    },
+    "/web-db/sessions": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWebDbSessionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbSessionInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": ""
+          },
+          "403": {
+            "description": "Not authorized for the target, or the session approval was refused / timed out"
+          },
+          "404": {
+            "description": ""
+          },
+          "429": {
+            "description": ""
+          },
+          "502": {
+            "description": "Could not connect to the database",
+            "content": {
+              "text/plain; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "create_web_db_session"
+      }
+    },
+    "/web-db/sessions/{session_id}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "session_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbSessionInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "get_web_db_session"
+      },
+      "delete": {
+        "parameters": [
+          {
+            "name": "session_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "delete_web_db_session"
+      }
+    },
+    "/web-db/sessions/{session_id}/tables": {
+      "get": {
+        "parameters": [
+          {
+            "name": "session_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DbTable"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "502": {
+            "description": "The database returned an error",
+            "content": {
+              "text/plain; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "web_db_list_tables"
+      }
+    },
+    "/web-db/sessions/{session_id}/tables/structure": {
+      "get": {
+        "parameters": [
+          {
+            "name": "session_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          },
+          {
+            "name": "name",
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          },
+          {
+            "name": "schema",
+            "schema": {
+              "type": "string"
+            },
+            "in": "query",
+            "required": false,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbTableStructure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such session or table"
+          },
+          "502": {
+            "description": "The database returned an error",
+            "content": {
+              "text/plain; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "web_db_table_structure"
+      }
+    },
+    "/web-db/sessions/{session_id}/query": {
+      "post": {
+        "parameters": [
+          {
+            "name": "session_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/DbQueryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Database errors are reported in the result (`kind: error`)",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbQueryResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "web_db_query"
+      }
     }
   },
   "components": {
@@ -1857,6 +2181,22 @@
           }
         }
       },
+      "CreateWebDbSessionBody": {
+        "type": "object",
+        "title": "CreateWebDbSessionBody",
+        "required": [
+          "target_name"
+        ],
+        "properties": {
+          "target_name": {
+            "type": "string"
+          },
+          "database": {
+            "type": "string",
+            "description": "Defaults to the target's default database"
+          }
+        }
+      },
       "CreateWebDesktopSessionBody": {
         "type": "object",
         "title": "CreateWebDesktopSessionBody",
@@ -1971,6 +2311,227 @@
           },
           "password_policy": {
             "$ref": "#/components/schemas/PasswordPolicy"
+          }
+        }
+      },
+      "DbColumn": {
+        "type": "object",
+        "title": "DbColumn",
+        "required": [
+          "name",
+          "data_type",
+          "nullable"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "data_type": {
+            "type": "string"
+          },
+          "nullable": {
+            "type": "boolean"
+          },
+          "key": {
+            "$ref": "#/components/schemas/DbColumnKey"
+          },
+          "default": {
+            "type": "string"
+          }
+        }
+      },
+      "DbColumnKey": {
+        "type": "string",
+        "enum": [
+          "PK",
+          "FK",
+          "UNI"
+        ]
+      },
+      "DbKind": {
+        "type": "string",
+        "enum": [
+          "MySql",
+          "Postgres"
+        ]
+      },
+      "DbQueryRequest": {
+        "type": "object",
+        "title": "DbQueryRequest",
+        "required": [
+          "sql"
+        ],
+        "properties": {
+          "sql": {
+            "type": "string"
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "Required to run a statement that is not read-only on a production target"
+          },
+          "max_rows": {
+            "type": "integer",
+            "format": "uint32",
+            "description": "Default 500, capped at 5000"
+          }
+        }
+      },
+      "DbQueryResult": {
+        "type": "object",
+        "title": "DbQueryResult",
+        "required": [
+          "kind",
+          "columns",
+          "rows",
+          "truncated",
+          "elapsed_ms"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DbQueryResultKind"
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DbResultColumn"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "description": "Values rendered as text; binary values as hex (`\\x…`)",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "rows_affected": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "DbQueryResultKind": {
+        "type": "string",
+        "enum": [
+          "rows",
+          "ok",
+          "needs_confirmation",
+          "error"
+        ]
+      },
+      "DbResultColumn": {
+        "type": "object",
+        "title": "DbResultColumn",
+        "required": [
+          "name",
+          "data_type"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "data_type": {
+            "type": "string"
+          }
+        }
+      },
+      "DbSessionInfo": {
+        "type": "object",
+        "title": "DbSessionInfo",
+        "required": [
+          "id",
+          "target_name",
+          "kind",
+          "database",
+          "production"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_name": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DbKind"
+          },
+          "database": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "string"
+          },
+          "production": {
+            "type": "boolean"
+          },
+          "server_version": {
+            "type": "string"
+          }
+        }
+      },
+      "DbTable": {
+        "type": "object",
+        "title": "DbTable",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DbTableKind"
+          },
+          "row_estimate": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "DbTableKind": {
+        "type": "string",
+        "enum": [
+          "table",
+          "view"
+        ]
+      },
+      "DbTableStructure": {
+        "type": "object",
+        "title": "DbTableStructure",
+        "required": [
+          "name",
+          "columns"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "schema": {
+            "type": "string"
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DbColumn"
+            }
           }
         }
       },

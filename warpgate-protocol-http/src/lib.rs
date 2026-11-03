@@ -171,6 +171,7 @@ impl ProtocolServer for HTTPProtocolServer {
         // /@warpgate/ routes
         let web_ssh_manager = Arc::new(WebSshClientManager::new());
         let web_desktop_manager = Arc::new(WebDesktopClientManager::new());
+        let web_db_manager = Arc::new(warpgate_web_db::WebDbClientManager::new());
         let at_warpgate_endpoints = || {
             let services = self.services.clone();
             let web_ssh_manager = web_ssh_manager.clone();
@@ -268,6 +269,7 @@ impl ProtocolServer for HTTPProtocolServer {
                 })
                 .data(web_ssh_manager)
                 .data(web_desktop_manager)
+                .data(web_db_manager.clone())
                 .with(SecurityHeadersMiddleware)
         };
 
