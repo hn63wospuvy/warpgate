@@ -4,10 +4,14 @@
 @import "bootstrap/scss/mixins";
 @import "bootstrap/scss/utilities";
 @import "theme";
+@import "tokens";
 
-header {
-    border-bottom: 1px solid rgba($body-color, 0.75);
+:root {
+    @include wg-tokens-light;
 }
+
+@import "design";
+
 
 body {
     color-scheme: light;

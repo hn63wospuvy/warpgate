@@ -1,0 +1,483 @@
+// Component styling of the 2026 redesign, shared by both themes.
+// Only uses `var(--wg-*)` tokens, so the same rules render light and dark.
+
+body {
+    background: var(--wg-bg);
+    color: var(--wg-text);
+    font-family: var(--wg-sans);
+    -webkit-font-smoothing: antialiased;
+    --bs-body-font-family: var(--wg-sans);
+    --bs-font-monospace: var(--wg-mono);
+    --bs-border-color: var(--wg-line);
+    --bs-secondary-color: var(--wg-muted);
+    --bs-emphasis-color: var(--wg-text);
+}
+
+h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 {
+    font-family: var(--wg-sans);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--wg-text);
+}
+
+.text-muted, .text-secondary {
+    color: var(--wg-muted) !important;
+}
+
+a {
+    color: var(--wg-accent-strong);
+    text-decoration: none;
+
+    &:hover {
+        text-decoration: underline;
+    }
+}
+
+code, kbd, pre, .font-monospace, .mono {
+    font-family: var(--wg-mono);
+}
+
+code {
+    font-size: 0.85em;
+    color: var(--wg-text);
+    background: var(--wg-surface2);
+    padding: 0.15rem 0.4rem;
+    border-radius: 6px;
+}
+
+// Page header, used by all pages through PageSummaryBar / PageHeader
+.page-summary-bar {
+    margin: 0 0 1.5rem;
+
+    h1 {
+        font-family: var(--wg-sans);
+        font-weight: 600;
+        font-size: clamp(1.5rem, 1.2rem + 1vw, 1.75rem);
+        letter-spacing: -0.02em;
+        line-height: 1.15;
+    }
+
+    .counter {
+        font: 500 0.8125rem var(--wg-mono);
+        padding: 2px 8px;
+        background: var(--wg-surface2);
+        color: var(--wg-muted);
+        border-radius: 99px;
+    }
+}
+
+// Buttons
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    min-height: 36px;
+    text-decoration: none !important;
+    font-family: var(--wg-sans);
+    font-weight: 500;
+    font-size: 0.875rem;
+    line-height: 1.2;
+    --bs-btn-padding-y: 0.45rem;
+    --bs-btn-padding-x: 0.875rem;
+    --bs-btn-border-radius: 9px;
+    --bs-btn-focus-box-shadow: 0 0 0 3px var(--wg-accent-soft);
+    transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.btn-sm {
+    min-height: 30px;
+    --bs-btn-padding-y: 0.3rem;
+    --bs-btn-padding-x: 0.65rem;
+    --bs-btn-font-size: 0.8125rem;
+    --bs-btn-border-radius: 8px;
+}
+
+.btn-lg {
+    min-height: 44px;
+    --bs-btn-padding-y: 0.6rem;
+    --bs-btn-padding-x: 1.1rem;
+    --bs-btn-font-size: 0.9375rem;
+    --bs-btn-border-radius: 10px;
+}
+
+@mixin wg-btn($bg, $fg, $border, $hover-bg, $hover-fg: $fg, $hover-border: $border) {
+    --bs-btn-bg: #{$bg};
+    --bs-btn-color: #{$fg};
+    --bs-btn-border-color: #{$border};
+    --bs-btn-hover-bg: #{$hover-bg};
+    --bs-btn-hover-color: #{$hover-fg};
+    --bs-btn-hover-border-color: #{$hover-border};
+    --bs-btn-active-bg: #{$hover-bg};
+    --bs-btn-active-color: #{$hover-fg};
+    --bs-btn-active-border-color: #{$hover-border};
+    --bs-btn-disabled-bg: #{$bg};
+    --bs-btn-disabled-color: #{$fg};
+    --bs-btn-disabled-border-color: #{$border};
+}
+
+.btn-primary, .btn-success {
+    @include wg-btn(var(--wg-accent), var(--wg-accent-ink), var(--wg-accent), var(--wg-accent-strong), var(--wg-accent-ink), var(--wg-accent-strong));
+    font-weight: 600;
+}
+
+.btn-secondary, .btn-light, .btn-info, .btn-outline-secondary, .btn-outline-primary,
+.btn-outline-success, .btn-outline-info, .btn-outline-light, .btn-outline-dark, .btn-dark {
+    @include wg-btn(var(--wg-surface), var(--wg-text), var(--wg-line-strong), var(--wg-surface2));
+}
+
+.btn-outline-primary:hover, .btn-outline-success:hover {
+    --bs-btn-hover-bg: var(--wg-accent);
+    --bs-btn-hover-color: var(--wg-accent-ink);
+    --bs-btn-hover-border-color: var(--wg-accent);
+}
+
+.btn-danger, .btn-outline-danger {
+    @include wg-btn(var(--wg-danger-soft), var(--wg-danger), transparent, var(--wg-danger), var(--wg-accent-ink), var(--wg-danger));
+}
+
+.btn-warning, .btn-outline-warning {
+    @include wg-btn(var(--wg-warn-soft), var(--wg-warn), transparent, var(--wg-warn), var(--wg-accent-ink), var(--wg-warn));
+}
+
+.btn-link {
+    --bs-btn-color: var(--wg-accent-strong);
+    --bs-btn-hover-color: var(--wg-accent-strong);
+    --bs-btn-active-color: var(--wg-accent-strong);
+    --bs-btn-disabled-color: var(--wg-muted);
+    &:hover {
+        text-decoration: underline !important;
+    }
+}
+
+.btn-ghost {
+    @include wg-btn(transparent, var(--wg-muted), transparent, var(--wg-surface2), var(--wg-text));
+}
+
+.btn-icon {
+    --bs-btn-padding-x: 0;
+    width: 36px;
+    min-height: 36px;
+    padding-left: 0;
+    padding-right: 0;
+
+    &.btn-sm {
+        width: 30px;
+        min-height: 30px;
+    }
+}
+
+// Forms
+.form-control, .form-select {
+    background-color: var(--wg-surface);
+    border: 1px solid var(--wg-line-strong);
+    border-radius: var(--wg-radius);
+    color: var(--wg-text);
+    font-size: 0.9375rem;
+
+    &:focus {
+        background-color: var(--wg-surface);
+        color: var(--wg-text);
+        border-color: var(--wg-accent);
+        box-shadow: 0 0 0 3px var(--wg-accent-soft);
+    }
+
+    &::placeholder {
+        color: var(--wg-muted);
+        opacity: 0.8;
+    }
+}
+
+.form-label, label.form-label {
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--wg-muted);
+    margin-bottom: 0.35rem;
+}
+
+.form-text {
+    color: var(--wg-muted);
+    font-size: 0.8125rem;
+}
+
+.form-check-input {
+    background-color: var(--wg-surface);
+    border-color: var(--wg-line-strong);
+
+    &:checked {
+        background-color: var(--wg-accent);
+        border-color: var(--wg-accent);
+    }
+
+    &:focus {
+        border-color: var(--wg-accent);
+        box-shadow: 0 0 0 3px var(--wg-accent-soft);
+    }
+}
+
+.input-group-text {
+    background: var(--wg-surface2);
+    border-color: var(--wg-line-strong);
+    color: var(--wg-muted);
+}
+
+// Surfaces
+.card {
+    --bs-card-bg: var(--wg-surface);
+    --bs-card-border-color: var(--wg-line);
+    --bs-card-border-radius: var(--wg-radius-lg);
+    --bs-card-cap-bg: transparent;
+}
+
+.card-header {
+    font-weight: 600;
+    border-bottom-color: var(--wg-line);
+}
+
+.list-group {
+    --bs-list-group-bg: var(--wg-surface);
+    --bs-list-group-color: var(--wg-text);
+    --bs-list-group-border-color: var(--wg-line);
+    --bs-list-group-border-radius: var(--wg-radius-lg);
+    --bs-list-group-item-padding-x: 1.125rem;
+    --bs-list-group-item-padding-y: 0.875rem;
+    --bs-list-group-action-color: var(--wg-text);
+    --bs-list-group-action-hover-color: var(--wg-text);
+    --bs-list-group-action-hover-bg: var(--wg-surface2);
+    --bs-list-group-action-active-bg: var(--wg-surface2);
+    --bs-list-group-action-active-color: var(--wg-text);
+    --bs-list-group-active-bg: var(--wg-accent-soft);
+    --bs-list-group-active-color: var(--wg-accent-strong);
+    --bs-list-group-active-border-color: var(--wg-line);
+}
+
+.list-group-flush {
+    --bs-list-group-bg: transparent;
+}
+
+.list-group-item-action {
+    text-decoration: none !important;
+}
+
+.table {
+    --bs-table-bg: transparent;
+    --bs-table-color: var(--wg-text);
+    --bs-table-border-color: var(--wg-line);
+    --bs-table-hover-bg: var(--wg-surface2);
+
+    th {
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--wg-muted);
+    }
+}
+
+// Modals look like the design's sheets
+.modal {
+    --bs-modal-bg: var(--wg-surface);
+    --bs-modal-color: var(--wg-text);
+    --bs-modal-border-color: var(--wg-line);
+    --bs-modal-border-radius: var(--wg-radius-xl);
+    --bs-modal-box-shadow: var(--wg-shadow);
+    --bs-modal-header-border-color: var(--wg-line);
+}
+
+.modal-content {
+    box-shadow: var(--wg-shadow);
+}
+
+.modal-header {
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--wg-line);
+
+    h5, .modal-title {
+        margin: 0;
+        text-align: left;
+        font-size: 1rem;
+        font-weight: 600;
+    }
+}
+
+.modal-footer {
+    padding: 0.875rem 1.25rem;
+    border-top: 1px solid var(--wg-line);
+}
+
+.modal-backdrop {
+    --bs-backdrop-bg: #050608;
+    --bs-backdrop-opacity: 0.45;
+}
+
+.dropdown-menu {
+    --bs-dropdown-bg: var(--wg-surface);
+    --bs-dropdown-border-color: var(--wg-line);
+    --bs-dropdown-border-radius: var(--wg-radius);
+    --bs-dropdown-link-color: var(--wg-text);
+    --bs-dropdown-link-hover-bg: var(--wg-surface2);
+    --bs-dropdown-link-hover-color: var(--wg-text);
+    --bs-dropdown-link-active-bg: var(--wg-accent-soft);
+    --bs-dropdown-link-active-color: var(--wg-accent-strong);
+    box-shadow: var(--wg-shadow);
+    padding: 0.35rem;
+
+    .dropdown-item {
+        border-radius: 7px;
+        font-size: 0.875rem;
+    }
+}
+
+// Badges become the design's small mono tags
+.badge {
+    font-family: var(--wg-mono);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 6px;
+    letter-spacing: 0;
+}
+
+.text-bg-primary, .text-bg-success {
+    color: var(--wg-accent-strong) !important;
+    background-color: var(--wg-accent-soft) !important;
+}
+
+.text-bg-danger {
+    color: var(--wg-danger) !important;
+    background-color: var(--wg-danger-soft) !important;
+}
+
+.text-bg-warning {
+    color: var(--wg-warn) !important;
+    background-color: var(--wg-warn-soft) !important;
+}
+
+.text-bg-secondary, .text-bg-info, .text-bg-light, .text-bg-dark {
+    color: var(--wg-muted) !important;
+    background-color: var(--wg-surface2) !important;
+}
+
+.alert {
+    --bs-alert-border-radius: var(--wg-radius);
+    font-size: 0.875rem;
+    border: 1px solid transparent;
+}
+
+.alert-danger {
+    --bs-alert-bg: var(--wg-danger-soft);
+    --bs-alert-color: var(--wg-danger);
+}
+
+.alert-warning {
+    --bs-alert-bg: var(--wg-warn-soft);
+    --bs-alert-color: var(--wg-warn);
+}
+
+.alert-success, .alert-primary {
+    --bs-alert-bg: var(--wg-accent-soft);
+    --bs-alert-color: var(--wg-accent-strong);
+}
+
+.alert-info, .alert-secondary, .alert-light {
+    --bs-alert-bg: var(--wg-surface2);
+    --bs-alert-color: var(--wg-text);
+}
+
+// Tabs/pills look like the design's segmented controls
+.nav-pills {
+    background: transparent;
+    gap: 2px;
+
+    .nav-link {
+        text-decoration: none;
+        border-radius: 8px;
+        color: var(--wg-muted);
+        background: transparent;
+        font-weight: 500;
+
+        &:hover {
+            color: var(--wg-text);
+            background: var(--wg-surface2);
+        }
+
+        &:active, &.active {
+            color: var(--wg-accent-strong);
+            background: var(--wg-accent-soft);
+
+            .title {
+                color: var(--wg-accent-strong);
+            }
+        }
+    }
+}
+
+.nav-tabs {
+    --bs-nav-tabs-border-color: var(--wg-line);
+    --bs-nav-tabs-link-active-bg: var(--wg-surface);
+    --bs-nav-tabs-link-active-color: var(--wg-text);
+    --bs-nav-tabs-link-active-border-color: var(--wg-line) var(--wg-line) var(--wg-surface);
+
+    .nav-link {
+        color: var(--wg-muted);
+        font-weight: 500;
+    }
+}
+
+.page-link {
+    color: var(--wg-muted);
+    border-radius: 8px;
+
+    &:hover {
+        color: var(--wg-text);
+        background: var(--wg-surface2);
+    }
+}
+
+.page-item.active .page-link {
+    text-decoration: none;
+    color: var(--wg-accent-strong);
+    background: var(--wg-accent-soft);
+}
+
+.tooltip {
+    --bs-tooltip-bg: var(--wg-text);
+    --bs-tooltip-color: var(--wg-bg);
+    --bs-tooltip-border-radius: 7px;
+    font-family: var(--wg-sans);
+}
+
+// Shared helpers for redesigned pages
+.wg-surface {
+    background: var(--wg-surface);
+    border: 1px solid var(--wg-line);
+    border-radius: var(--wg-radius-lg);
+}
+
+.wg-section-label {
+    font: 600 0.6875rem var(--wg-sans);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--wg-muted);
+}
+
+@keyframes wgblink {
+    50% {
+        opacity: 0;
+    }
+}
+
+@keyframes wgpulse {
+    0%, 100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.35;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wg-pulse {
+        animation: none !important;
+    }
+}

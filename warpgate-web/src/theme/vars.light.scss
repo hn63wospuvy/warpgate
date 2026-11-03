@@ -1,9 +1,10 @@
 @import "bootstrap/scss/functions";
 
-$body-bg: #fffcf6;
-$body-color: #555;
+// Design tokens (see _tokens.scss); Bootstrap needs literal values for its color math
+$body-bg: #f4f4f1;
+$body-color: #16181a;
 $font-family-sans-serif:
-    "Work Sans",
+    "Geist",
     system-ui,
     -apple-system,
     "Segoe UI",
@@ -11,41 +12,52 @@ $font-family-sans-serif:
     "Helvetica Neue",
     Arial,
     "Noto Sans",
-    "Liberation Sans",
     sans-serif,
     "Apple Color Emoji",
     "Segoe UI Emoji",
     "Segoe UI Symbol",
     "Noto Color Emoji";
-$link-color: $body-color;
-$list-group-bg: transparent;
-$list-group-active-bg: rgba(#000, 0.125);
-$list-group-active-color: $body-color;
+$font-family-monospace: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+$link-color: #005c45;
+$list-group-bg: #fff;
+$list-group-active-bg: #dcf5eb;
+$list-group-active-color: #005c45;
 
-$blue: #3573ac !default;
-$purple: #5c398f !default;
-$pink: #b53d6d !default;
-$red: #842716 !default;
-$orange: #a84c01 !default;
-$yellow: #916101 !default;
-$green: #417106 !default;
-$teal: #20c997 !default;
-$cyan: #0e6b7e !default;
+$blue: #2f6db5;
+$purple: #6e4bb0;
+$pink: #b53d6d;
+$red: #c92f33;
+$orange: #bb7400;
+$yellow: #bb7400;
+$green: #1a8a51;
+$teal: #008668;
+$cyan: #0e6b7e;
 
-// $primary: $blue;
-$secondary: #737055;
-$body-tertiary-bg: #fbf4e9;
+$primary: #008668;
+$secondary: #5d6168;
+$success: #1a8a51;
+$info: $blue;
+$warning: #bb7400;
+$danger: #c92f33;
+$body-tertiary-bg: #efefeb;
+$body-secondary-color: #5d6168;
 
-// WCAG AA on $body-bg: secondary text 5.3:1, field borders 3.2:1
-$body-secondary-color: #6e6a60;
-$input-border-color: #948f81;
+$border-color: rgba(24, 26, 22, 0.08);
+$input-bg: #fff;
+$input-border-color: rgba(24, 26, 22, 0.16);
+$input-focus-border-color: #008668;
+$input-btn-focus-color: rgba(0, 134, 104, 0.18);
+$component-active-bg: #008668;
+$card-bg: #fff;
+$modal-content-bg: #fff;
+$dropdown-bg: #fff;
 
 $btn-disabled-color: #969696;
 
 $form-switch-color: $secondary;
-// $form-check-color: $primary;
-$form-check-input-border: 2px solid rgba(#000, 0.25);
+$form-check-input-border: 1px solid rgba(24, 26, 22, 0.24);
 
+@import "./vars.geometry.scss";
 @import "bootstrap/scss/variables";
 @import "./vars.common.scss";
 
@@ -83,5 +95,5 @@ $danger-text-emphasis: shade-color($danger, 10%);
 
 $nav-pills-link-active-color: $body-color;
 
-$code-color: #5175a1;
-$code-bg: #e9f0f8;
+$code-color: #005c45;
+$code-bg: #efefeb;

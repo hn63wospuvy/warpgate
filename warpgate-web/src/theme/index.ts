@@ -1,4 +1,11 @@
 import '@fontsource/work-sans'
+import '@fontsource/geist/400.css'
+import '@fontsource/geist/500.css'
+import '@fontsource/geist/600.css'
+import '@fontsource/geist/700.css'
+import '@fontsource/jetbrains-mono/400.css'
+import '@fontsource/jetbrains-mono/500.css'
+import '@fontsource/jetbrains-mono/600.css'
 import './fonts.css'
 
 import { get, writable } from 'svelte/store'
@@ -23,6 +30,7 @@ document.head.appendChild(styleElement)
 
 function loadThemeFile(name: ThemeFileName) {
     currentThemeFile.set(name)
+    document.documentElement.dataset.theme = name
     if (name === 'dark') {
         return import('./theme.dark.scss?inline')
     }

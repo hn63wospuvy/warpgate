@@ -1,0 +1,70 @@
+// Design tokens of the 2026 redesign. Each theme file includes exactly one of these
+// mixins on :root, so components can use `var(--wg-*)` without knowing the theme.
+
+@mixin wg-tokens-common {
+    --wg-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --wg-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    --wg-radius-sm: 8px;
+    --wg-radius: 10px;
+    --wg-radius-lg: 14px;
+    --wg-radius-xl: 16px;
+    --wg-content-max: 1160px;
+    --wg-sidebar-width: 256px;
+    --wg-topbar-height: 60px;
+    // The terminal and recording player stay dark in both themes
+    --wg-term-bg: #0c0e0f;
+    --wg-term-bar: #141719;
+    --wg-term-fg: #cfd3cc;
+    --wg-term-accent: #7fd1b9;
+}
+
+@mixin wg-tokens-light {
+    @include wg-tokens-common;
+    --wg-bg: #f4f4f1;
+    --wg-surface: #ffffff;
+    --wg-surface2: #efefeb;
+    --wg-line: rgba(24, 26, 22, 0.08);
+    --wg-line-strong: rgba(24, 26, 22, 0.16);
+    --wg-text: #16181a;
+    --wg-muted: #5d6168;
+    --wg-accent: oklch(0.55 0.11 170);
+    --wg-accent-strong: oklch(0.42 0.09 170);
+    --wg-accent-soft: oklch(0.95 0.03 170);
+    --wg-accent-ink: #ffffff;
+    --wg-danger: oklch(0.55 0.19 25);
+    --wg-danger-soft: oklch(0.96 0.03 25);
+    --wg-warn: oklch(0.62 0.14 70);
+    --wg-warn-soft: oklch(0.96 0.04 80);
+    --wg-ok: oklch(0.56 0.13 155);
+    --wg-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -12px rgba(0, 0, 0, 0.12);
+    --wg-backdrop: rgba(5, 6, 8, 0.45);
+    // Per-protocol hue helpers: L/C used with `oklch(var(--wg-kind-l) var(--wg-kind-c) <hue>)`
+    --wg-kind-fg-l: 0.5;
+    --wg-kind-bg-l: 0.95;
+    --wg-kind-bg-c: 0.035;
+}
+
+@mixin wg-tokens-dark {
+    @include wg-tokens-common;
+    --wg-bg: #0d0e10;
+    --wg-surface: #15171a;
+    --wg-surface2: #1c1f23;
+    --wg-line: rgba(255, 255, 255, 0.07);
+    --wg-line-strong: rgba(255, 255, 255, 0.14);
+    --wg-text: #e9eaeb;
+    --wg-muted: #9a9fa6;
+    --wg-accent: oklch(0.74 0.12 170);
+    --wg-accent-strong: oklch(0.84 0.1 170);
+    --wg-accent-soft: oklch(0.3 0.05 170);
+    --wg-accent-ink: #06201b;
+    --wg-danger: oklch(0.7 0.17 25);
+    --wg-danger-soft: oklch(0.28 0.06 25);
+    --wg-warn: oklch(0.8 0.13 80);
+    --wg-warn-soft: oklch(0.3 0.05 80);
+    --wg-ok: oklch(0.74 0.13 155);
+    --wg-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -12px rgba(0, 0, 0, 0.6);
+    --wg-backdrop: rgba(0, 0, 0, 0.6);
+    --wg-kind-fg-l: 0.8;
+    --wg-kind-bg-l: 0.32;
+    --wg-kind-bg-c: 0.05;
+}

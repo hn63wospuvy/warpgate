@@ -28,10 +28,14 @@
 @import "bootstrap/scss/utilities";
 
 @import "theme";
+@import "tokens";
 
-header {
-    border-bottom: 1px solid rgba($body-color, 0.2);
+:root {
+    @include wg-tokens-dark;
 }
+
+@import "design";
+
 
 .list-group-item-action {
     transition: 0.125s ease-out background;

@@ -1,18 +1,13 @@
 <script lang="ts">
-    import { faArrowRight, faCog } from '@fortawesome/free-solid-svg-icons'
+    import { ArrowRight } from '@lucide/svelte'
     import { Button } from '@sveltestrap/sveltestrap'
-    import { hasAdminAccess } from 'admin/lib/store'
-    import AuthBar from 'common/AuthBar.svelte'
     import BannerModal from 'common/BannerModal.svelte'
-    import Brand from 'common/Brand.svelte'
     import DelayedSpinner from 'common/DelayedSpinner.svelte'
     import Loadable from 'common/Loadable.svelte'
-    import RequestsButton from 'common/RequestsButton.svelte'
-    import ThemeSwitcher from 'common/ThemeSwitcher.svelte'
+    import AppShell from 'common/shell/AppShell.svelte'
     import { reloadServerInfo, serverInfo } from 'gateway/lib/store'
     import { get } from 'svelte/store'
-    import Fa from 'svelte-fa'
-    import Router, { push, type RouteDetail } from 'svelte-spa-router'
+    import Router, { push, type RouteDetail, router } from 'svelte-spa-router'
     import { wrap } from 'svelte-spa-router/wrap'
     import { type AuthStateResponseInternal, api } from './lib/api'
 
@@ -126,6 +121,14 @@
         }
     })
 
+    // Sign-in flows render full-screen; everything else lives in the app shell
+    const useShell = $derived(
+        !!$serverInfo?.username &&
+            !$serverInfo.needsMfaSetup &&
+            !router.location.startsWith('/login') &&
+            router.location !== '/mfa-setup',
+    )
+
     function onRouteLoaded(detail: RouteDetail) {
         doNotShowAuthRequests = !!(
             detail.userData as { doNotShowAuthRequests?: boolean }
@@ -137,34 +140,12 @@
 
 <BannerModal banner={$serverInfo?.banner ?? ''} />
 
-<div class="container">
-    <Loadable promise={initPromise}>
-        {#if redirecting}
-            <DelayedSpinner />
-        {:else}
-            <div class="d-flex align-items-center mt-5 mb-5">
-                <a class="logo" href="/@warpgate">
-                    <Brand />
-                </a>
-
-                <div class="ms-auto d-flex align-items-center">
-                    {#if $hasAdminAccess && !$serverInfo?.needsMfaSetup}
-                        <a
-                            href="/@warpgate/admin"
-                            class="btn btn-warning btn-sm d-flex align-items-center gap-1 me-3"
-                        >
-                            <Fa icon={faCog} class="mx-1" />
-                            <span class="me-1">Admin</span>
-                        </a>
-                    {/if}
-
-                    <AuthBar />
-                </div>
-            </div>
-
+<Loadable promise={initPromise}>
+    {#if redirecting}
+        <DelayedSpinner />
+    {:else if useShell}
+        <AppShell app="gateway" route={router.location}>
             {#if !doNotShowAuthRequests && !$serverInfo?.needsMfaSetup}
-                <RequestsButton class="mb-4" />
-
                 {#each webAuthRequests as authRequest (authRequest.id)}
                     <Button
                         color="success"
@@ -182,43 +163,22 @@
                                 <small> From {authRequest.address} </small>
                             {/if}
                         </div>
-                        <Fa class="ms-auto" icon={faArrowRight} />
+                        <ArrowRight class="ms-auto" size={18} />
                     </Button>
                 {/each}
             {/if}
-
-            <main>
-                <Router {routes} {onRouteLoaded} />
-            </main>
-
-            <footer class="mt-5">
-                {#if $serverInfo?.version}
-                    <span class="ms-3 me-auto">
-                        {$serverInfo.version}
-                    </span>
-                {:else}
-                    <div class="me-auto"></div>
-                {/if}
-                <ThemeSwitcher />
-            </footer>
-        {/if}
-    </Loadable>
-</div>
+            <Router {routes} {onRouteLoaded} />
+        </AppShell>
+    {:else}
+        <div class="standalone">
+            <Router {routes} {onRouteLoaded} />
+        </div>
+    {/if}
+</Loadable>
 
 <style lang="scss">
-    .container {
-        width: 600px;
-        max-width: 100vw;
+    .standalone {
         min-height: 100vh;
-
-        display: flex;
-        flex-direction: column;
-    }
-
-    main {
-        flex: 1 0 auto;
-        position: relative;
-
         display: flex;
         flex-direction: column;
     }
