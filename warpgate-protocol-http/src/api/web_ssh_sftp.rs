@@ -1,10 +1,12 @@
 //! SFTP file transfer over an existing web SSH session.
 //!
-//! The JSON operations are part of the gateway OpenAPI; downloads and uploads are raw
-//! streaming handlers mounted next to the session's WebSocket route.
+//! The JSON operations are part of the gateway OpenAPI; downloads (single files and zip
+//! archives) and uploads are raw streaming handlers mounted next to the session's
+//! WebSocket route.
 
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -15,20 +17,22 @@ use poem_openapi::param::{Path, Query as OaQuery};
 use poem_openapi::payload::Json;
 use poem_openapi::{ApiResponse, Object, OpenApi};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncReadExt, ReadBuf, Take};
-use tracing::{info, warn};
+use tokio::io::{AsyncRead, AsyncReadExt, DuplexStream, ReadBuf, Take};
+use tracing::{Instrument, info, warn};
 use uuid::Uuid;
 use warpgate_admin::api::cluster_proxy::{
     ReparseForwardedResponse, forwarded_error, parse_forwarded_body, proxy_or_serve,
 };
 use warpgate_common::UserSessionId;
 use warpgate_common_http::auth::AuthenticatedRequestContext;
-use warpgate_common_http::{SessionKeepalive, SessionKeepaliveGuard};
+use warpgate_common_http::{SessionKeepalive, SessionKeepaliveGuard, is_cluster_peer_request};
 use warpgate_core::cluster::Owner;
 use warpgate_web_clients_common::ActivityGuard;
 use warpgate_web_ssh::WebSshClientManager;
 use warpgate_web_ssh::session::WebSshSession;
-use warpgate_web_ssh::sftp::{SftpChannel, SftpEntry, SftpError, SftpFile, SftpListing, basename};
+use warpgate_web_ssh::sftp::{
+    SftpChannel, SftpEntry, SftpError, SftpFile, SftpListing, ZipLimits, basename, default_zip_name,
+};
 
 use crate::api::auth_scheme::AuthedSession;
 use crate::api::common::web_client_session_owner;
@@ -595,6 +599,224 @@ async fn serve_download(
     Ok(response.body(Body::from_async_read(body)))
 }
 
+/// Request body of a zip download.
+#[derive(Serialize, Deserialize, Debug, Default, PartialEq, Eq)]
+pub struct ZipDownloadParams {
+    /// Absolute paths of the files and directories to archive
+    paths: Vec<String>,
+    /// Archive file name; `.zip` is appended if missing
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// Upper bound of a zip download's request body (the list of paths).
+const ZIP_REQUEST_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// Archive bytes buffered between the archive writer and the response body.
+const ZIP_PIPE_BUFFER: usize = 256 * 1024;
+
+/// Parses a zip download request: `application/x-www-form-urlencoded` (`paths` repeated,
+/// optional `name`) as a browser form submits it, or the JSON form of
+/// [`ZipDownloadParams`] — which is also what a cluster peer forwards.
+fn parse_zip_params(
+    content_type: Option<&str>,
+    from_peer: bool,
+    body: &[u8],
+) -> Result<ZipDownloadParams, SftpError> {
+    let is_json = from_peer
+        || content_type.is_some_and(|ct| {
+            ct.split(';')
+                .next()
+                .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json"))
+        });
+    if is_json {
+        return serde_json::from_slice(body)
+            .map_err(|error| SftpError::BadRequest(format!("Invalid request body: {error}")));
+    }
+    let mut params = ZipDownloadParams::default();
+    for (key, value) in url::form_urlencoded::parse(body) {
+        match key.as_ref() {
+            "paths" => params.paths.push(value.into_owned()),
+            "name" => params.name = Some(value.into_owned()),
+            _ => {}
+        }
+    }
+    Ok(params)
+}
+
+/// The archive's file name: the requested one or one derived from the selection, made
+/// safe for a download name, with a `.zip` extension.
+fn zip_filename(requested: Option<&str>, paths: &[String]) -> String {
+    let base = requested
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| default_zip_name(paths), ToOwned::to_owned);
+    let mut base: String = base
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\') || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .take(200)
+        .collect();
+    if !base.to_lowercase().ends_with(".zip") {
+        base.push_str(".zip");
+    }
+    base
+}
+
+/// A zip download body: the read end of the pipe the archive is written into. EOF before
+/// the archive was completed is reported as an error, so the HTTP response is aborted
+/// instead of ending like a complete (but truncated) file.
+struct ZipBody {
+    inner: DuplexStream,
+    completed: Arc<AtomicBool>,
+}
+
+impl AsyncRead for ZipBody {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        let before = buf.filled().len();
+        match Pin::new(&mut self.inner).poll_read(cx, buf) {
+            Poll::Ready(Ok(()))
+                if buf.filled().len() == before
+                    && buf.remaining() > 0
+                    && !self.completed.load(Ordering::Acquire) =>
+            {
+                Poll::Ready(Err(std::io::Error::other(
+                    "the archive could not be completed",
+                )))
+            }
+            poll => poll,
+        }
+    }
+}
+
+/// Streams a zip archive of files and directories.
+///
+/// `POST /api/web-ssh/sessions/:session_id/sftp/download-zip`, body as parsed by
+/// [`parse_zip_params`]. A POST so that large selections don't run into URL length
+/// limits; the frontend submits a form into a hidden frame, so the browser streams the
+/// download to disk.
+#[handler]
+pub async fn sftp_download_zip_handler(
+    req: &Request,
+    poem::web::Path(session_id): poem::web::Path<Uuid>,
+    ctx: Data<&AuthenticatedRequestContext>,
+    manager: Data<&Arc<WebSshClientManager>>,
+    session_keepalive: Option<Data<&SessionKeepalive>>,
+    body: Body,
+) -> poem::Result<Response> {
+    let session_id = UserSessionId(session_id);
+    let params = match body.into_bytes_limit(ZIP_REQUEST_MAX_BYTES).await {
+        Ok(bytes) => parse_zip_params(req.content_type(), is_cluster_peer_request(req), &bytes),
+        Err(error) => Err(SftpError::BadRequest(format!(
+            "Invalid request body: {error}"
+        ))),
+    };
+    let params = match params {
+        Ok(params) => params,
+        Err(error) => return Ok(OpError::Sftp(error).into_response()),
+    };
+    let owner = web_client_session_owner(&ctx, session_id).await?;
+    proxy_or_serve(&ctx, req, owner, Some(&params), || async {
+        Ok(
+            match serve_zip_download(&ctx, &manager, session_id, &params, session_keepalive).await {
+                Ok(response) => response,
+                Err(error) => error.into_response(),
+            },
+        )
+    })
+    .await
+}
+
+async fn serve_zip_download(
+    ctx: &AuthenticatedRequestContext,
+    manager: &WebSshClientManager,
+    session_id: UserSessionId,
+    params: &ZipDownloadParams,
+    session_keepalive: Option<Data<&SessionKeepalive>>,
+) -> Result<Response, OpError> {
+    let session = lookup_session(ctx, manager, session_id).await?;
+    let activity = session.hold_alive();
+    let sftp = session.sftp().await?;
+    let limits = ZipLimits::default();
+    let paths = params.paths.join(", ");
+
+    // resolved up front, so that a bad selection is an error response, not a broken file
+    let roots = sftp.zip_selection(&params.paths, limits).await;
+    log_action(
+        &session,
+        "zip download",
+        &paths,
+        &roots.as_ref().map(|_| ()).map_err(Clone::clone),
+    );
+    let roots = roots?;
+
+    let filename = zip_filename(params.name.as_deref(), &params.paths);
+    let (mut writer, reader) = tokio::io::duplex(ZIP_PIPE_BUFFER);
+    let completed = Arc::new(AtomicBool::new(false));
+    let keepalive = session_keepalive.map(|k| k.guard());
+    tokio::spawn({
+        let completed = completed.clone();
+        let filename = filename.clone();
+        async move {
+            let _activity = activity;
+            let _keepalive = keepalive;
+            let result = sftp.write_zip(roots, &mut writer, limits).await;
+            if result.is_ok() {
+                completed.store(true, Ordering::Release);
+            }
+            drop(writer);
+            match result {
+                Ok(summary) => info!(
+                    session=%session.id(),
+                    session_username=%session.username(),
+                    user=%session.username(),
+                    target=%session.target_name(),
+                    %paths,
+                    archive=%filename,
+                    entries=summary.entries,
+                    bytes=summary.file_bytes,
+                    skipped=summary.skipped,
+                    truncated=summary.truncated,
+                    "SFTP zip download finished"
+                ),
+                Err(error) => warn!(
+                    session=%session.id(),
+                    session_username=%session.username(),
+                    user=%session.username(),
+                    target=%session.target_name(),
+                    %paths,
+                    archive=%filename,
+                    %error,
+                    "SFTP zip download interrupted"
+                ),
+            }
+        }
+        .instrument(tracing::Span::current())
+    });
+
+    Ok(Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/zip")
+        .header(
+            header::CONTENT_DISPOSITION,
+            content_disposition(false, &filename),
+        )
+        .header(header::CACHE_CONTROL, "no-store")
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .body(Body::from_async_read(ZipBody {
+            inner: reader,
+            completed,
+        })))
+}
+
 #[handler]
 pub async fn sftp_upload_handler(
     poem::web::Path(session_id): poem::web::Path<Uuid>,
@@ -717,6 +939,67 @@ mod tests {
             SftpStatResponse::from(OpError::Sftp(SftpError::PermissionDenied("x".into()))),
             SftpStatResponse::Forbidden(Json(SftpErrorBody { message })) if message == "x"
         ));
+    }
+
+    #[test]
+    fn parses_zip_requests() {
+        let expected = ZipDownloadParams {
+            paths: vec!["/home/u/a b".into(), "/home/u/c&d".into()],
+            name: Some("my files".into()),
+        };
+        let form = b"paths=%2Fhome%2Fu%2Fa+b&paths=%2Fhome%2Fu%2Fc%26d&name=my+files&x=1";
+        assert_eq!(
+            parse_zip_params(Some("application/x-www-form-urlencoded"), false, form).unwrap(),
+            expected
+        );
+        let json = serde_json::to_vec(&expected).unwrap();
+        assert_eq!(
+            parse_zip_params(Some("application/json; charset=utf-8"), false, &json).unwrap(),
+            expected
+        );
+        // forwarded by a peer: JSON regardless of the original content type
+        assert_eq!(
+            parse_zip_params(Some("application/x-www-form-urlencoded"), true, &json).unwrap(),
+            expected
+        );
+        assert!(matches!(
+            parse_zip_params(Some("application/json"), false, b"paths=x"),
+            Err(SftpError::BadRequest(_))
+        ));
+        assert_eq!(
+            parse_zip_params(None, false, b"").unwrap(),
+            ZipDownloadParams::default()
+        );
+    }
+
+    #[test]
+    fn names_zip_archives() {
+        let paths = vec!["/home/u/a".to_owned(), "/home/u/b".to_owned()];
+        assert_eq!(zip_filename(None, &paths), "u.zip");
+        assert_eq!(zip_filename(Some("  "), &paths[..1]), "a.zip");
+        assert_eq!(zip_filename(Some("x/y\\z\tq\n"), &paths), "x_y_z_q.zip");
+        assert_eq!(zip_filename(Some("Backup.ZIP"), &paths), "Backup.ZIP");
+    }
+
+    #[tokio::test]
+    async fn zip_body_fails_on_premature_eof() {
+        use tokio::io::AsyncWriteExt;
+
+        for complete in [true, false] {
+            let (mut writer, reader) = tokio::io::duplex(64);
+            let completed = Arc::new(AtomicBool::new(false));
+            let mut body = ZipBody {
+                inner: reader,
+                completed: completed.clone(),
+            };
+            writer.write_all(b"data").await.unwrap();
+            completed.store(complete, Ordering::Release);
+            drop(writer);
+            let mut out = Vec::new();
+            let result = body.read_to_end(&mut out).await;
+            assert_eq!(out, b"data");
+            assert_eq!(result.is_ok(), complete);
+        }
     }
 
     #[test]

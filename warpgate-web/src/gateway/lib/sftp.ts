@@ -90,6 +90,14 @@ export interface UploadOptions {
     onProgress?: (loaded: number, total: number) => void
 }
 
+/**
+ * How long the hidden frame of a zip download is kept. Removing it before the
+ * response headers arrive would cancel the download; once the browser has
+ * taken the download over, the frame no longer matters.
+ */
+const ZIP_FRAME_LIFETIME = 10 * 60 * 1000
+let zipFrameCounter = 0
+
 export class SftpClient {
     constructor(readonly sessionId: string) {}
 
@@ -164,6 +172,76 @@ export class SftpClient {
         document.body.appendChild(link)
         link.click()
         setTimeout(() => link.remove(), 1000)
+    }
+
+    /**
+     * Downloads files and folders as one zip archive, built on the fly by the
+     * server and streamed by the browser straight to disk.
+     *
+     * The paths are POSTed as a form (so large selections don't hit URL length
+     * limits) into a hidden frame: a download leaves the page alone, while an
+     * error response is rendered in the frame, from where its message is passed
+     * to `onError`.
+     */
+    downloadZip(
+        paths: string[],
+        onError: (message: string) => void,
+        name?: string,
+    ): void {
+        zipFrameCounter += 1
+        const frameName = `wg-sftp-zip-${zipFrameCounter}`
+        const frame = document.createElement('iframe')
+        frame.name = frameName
+        frame.title = 'Download'
+        frame.tabIndex = -1
+        frame.setAttribute('aria-hidden', 'true')
+        frame.style.display = 'none'
+        document.body.appendChild(frame)
+
+        // Downloads load nothing into the frame, but its initial blank document
+        // may fire a load event too, so only a non-empty document is an error.
+        const removeLater = setTimeout(() => frame.remove(), ZIP_FRAME_LIFETIME)
+        frame.addEventListener('load', () => {
+            let text = ''
+            try {
+                text = frame.contentDocument?.body?.textContent?.trim() ?? ''
+            } catch {
+                // not readable: not one of our error responses
+            }
+            if (text) {
+                clearTimeout(removeLater)
+                frame.remove()
+                onError(
+                    messageFromBody(text, {
+                        status: 0,
+                        statusText: '',
+                    }).slice(0, 300),
+                )
+            }
+        })
+
+        const form = document.createElement('form')
+        form.method = 'POST'
+        form.enctype = 'application/x-www-form-urlencoded'
+        form.action = this.url('download-zip')
+        form.target = frameName
+        form.style.display = 'none'
+        const field = (fieldName: string, value: string) => {
+            const input = document.createElement('input')
+            input.type = 'hidden'
+            input.name = fieldName
+            input.value = value
+            form.appendChild(input)
+        }
+        for (const path of paths) {
+            field('paths', path)
+        }
+        if (name) {
+            field('name', name)
+        }
+        document.body.appendChild(form)
+        form.submit()
+        form.remove()
     }
 
     /** Fetches a file for previewing, refusing anything larger than `maxBytes` */

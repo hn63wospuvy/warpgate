@@ -294,34 +294,30 @@
         }
     }
 
+    /** Several items or any folder are downloaded as one zip archive */
+    function downloadsAsZip(list: SftpEntry[]): boolean {
+        return list.length > 1 || list.some(e => e.kind === 'dir')
+    }
+
     function downloadEntries(list: SftpEntry[]) {
-        if (!path) {
+        if (!path || !list.length) {
             return
         }
-        const files = list.filter(e => e.kind !== 'dir')
-        const skipped = list.length - files.length
         const dir = path
-        files.forEach((entry, i) => {
-            // Stagger so that browsers don't drop all but the first download
-            setTimeout(
-                () => client.download(joinPath(dir, entry.name)),
-                i * 400,
-            )
-        })
-        if (files.length) {
-            showToast(
-                files.length === 1
-                    ? `Downloading ${files[0]?.name}`
-                    : `Downloading ${files.length} files`,
-            )
+        if (!downloadsAsZip(list)) {
+            const [file] = list
+            if (file) {
+                client.download(joinPath(dir, file.name))
+                showToast(`Downloading ${file.name}`)
+            }
+            return
         }
-        if (skipped) {
-            showToast(
-                files.length
-                    ? `Downloading ${files.length} file(s); folders can't be downloaded`
-                    : "Folders can't be downloaded, select files instead",
-            )
-        }
+        // the server names the archive after the folder, or the current one
+        client.downloadZip(
+            list.map(e => joinPath(dir, e.name)),
+            message => showToast(`Download failed: ${message}`),
+        )
+        showToast('Preparing archive…')
     }
 
     function upload(files: FileList | File[] | null | undefined) {
@@ -701,7 +697,8 @@
                 class="accent-btn"
                 onclick={() => downloadEntries(selectedEntries)}
             >
-                <Download size={14} />Download
+                <Download size={14} />
+                {downloadsAsZip(selectedEntries) ? 'Download .zip' : 'Download'}
             </button>
             {#if selected.size === 1}
                 <button
@@ -861,19 +858,19 @@
                 <span class="size"
                     >{entry.kind === 'dir' ? '—' : formatSize(entry.size)}</span
                 >
-                {#if entry.kind !== 'dir'}
-                    <button
-                        type="button"
-                        class="row-dl"
-                        aria-label="Download {entry.name}"
-                        title="Download"
-                        onclick={() => downloadEntries([entry])}
-                    >
-                        <Download size={14} />
-                    </button>
-                {:else}
-                    <span class="h-action"></span>
-                {/if}
+                <button
+                    type="button"
+                    class="row-dl"
+                    aria-label={entry.kind === 'dir'
+                        ? `Download ${entry.name} as .zip`
+                        : `Download ${entry.name}`}
+                    title={entry.kind === 'dir'
+                        ? 'Download as .zip'
+                        : 'Download'}
+                    onclick={() => downloadEntries([entry])}
+                >
+                    <Download size={14} />
+                </button>
             </div>
         {/each}
 
