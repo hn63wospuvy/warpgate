@@ -104,6 +104,11 @@ pub const fn _default_session_max_age() -> Duration {
 }
 
 #[inline]
+pub const fn _default_web_client_disconnect_grace() -> Duration {
+    Duration::from_mins(15)
+}
+
+#[inline]
 pub const fn _default_cookie_max_age() -> Duration {
     Duration::from_hours(24)
 }

@@ -51,6 +51,8 @@ pub struct WebSshSession {
     target_session_id: OnceLock<TargetSessionId>,
     recordings: Arc<SessionRecordings>,
     channel_audits: Arc<Mutex<HashMap<Uuid, ChannelAudit>>>,
+    /// Open shell channels in creation order, replayed to a reattaching browser
+    shell_channels: Arc<Mutex<Vec<Uuid>>>,
     pending_host_key: Arc<Mutex<Option<PendingHostKey>>>,
 
     username: String,
@@ -91,6 +93,7 @@ impl WebSshSession {
             target_session_id: OnceLock::new(),
             recordings,
             channel_audits: Arc::new(Mutex::new(HashMap::new())),
+            shell_channels: Arc::new(Mutex::new(Vec::new())),
             pending_host_key: Arc::new(Mutex::new(None)),
             username,
             connected: AtomicBool::new(false),
@@ -152,6 +155,10 @@ impl WebSshSession {
 
     pub async fn end_channel(&self, channel_id: Uuid) {
         self.channel_audits.lock().await.remove(&channel_id);
+        self.shell_channels
+            .lock()
+            .await
+            .retain(|id| *id != channel_id);
     }
 
     fn command(&self, cmd: RCCommand) -> Option<oneshot::Receiver<Result<(), SshClientError>>> {
@@ -180,6 +187,7 @@ impl WebSshSession {
         // seeds the recording with the initial screen size
         audit.on_resize(&pty_request).await;
         self.channel_audits.lock().await.insert(channel_id, audit);
+        self.shell_channels.lock().await.push(channel_id);
 
         self.command(RCCommand::Channel(channel_id, ChannelOperation::OpenShell));
         self.command(RCCommand::Channel(
@@ -191,6 +199,22 @@ impl WebSshSession {
             ChannelOperation::RequestShell,
         ));
         Some(channel_id)
+    }
+
+    /// Tell a (re)attaching browser which shells are still open, ahead of their buffered
+    /// output, so a reloaded page adopts them instead of opening a new one.
+    pub async fn replay_channels(&self) {
+        let channels = self.shell_channels.lock().await.clone();
+        if channels.is_empty() {
+            return;
+        }
+        self.push_front(
+            channels
+                .into_iter()
+                .map(|channel_id| ServerMessage::ChannelOpened { channel_id })
+                .collect(),
+        )
+        .await;
     }
 
     pub async fn send_input(&self, channel_id: Uuid, data: Bytes) {

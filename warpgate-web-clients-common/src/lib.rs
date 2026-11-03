@@ -13,11 +13,11 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::ops::Deref;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use poem::web::websocket::{Message, WebSocketStream};
+use poem::web::websocket::{CloseCode, Message, WebSocketStream};
 use serde::Serialize;
 use tokio::sync::futures::Notified;
 use tokio::sync::mpsc::UnboundedSender;
@@ -37,10 +37,24 @@ use warpgate_core::{
 use warpgate_db_entities::Target::TargetKind;
 
 /// Session grace period: how long a session lingers without a WebSocket attached before the
-/// manager reaps it, so a page reload / brief network blip can reattach and replay the buffer.
-const DISCONNECT_GRACE: Duration = Duration::from_secs(60);
+/// manager reaps it, so a page reload, a network blip or a phone switching apps can reattach
+/// and replay the buffer. Set from `http.web_client_disconnect_grace` at startup.
+static DISCONNECT_GRACE_SECS: AtomicU64 = AtomicU64::new(15 * 60);
+
+/// Configure the disconnect grace period (see [`DISCONNECT_GRACE_SECS`]).
+pub fn set_disconnect_grace(grace: Duration) {
+    DISCONNECT_GRACE_SECS.store(grace.as_secs().max(1), Ordering::Relaxed);
+}
+
+fn disconnect_grace() -> Duration {
+    Duration::from_secs(DISCONNECT_GRACE_SECS.load(Ordering::Relaxed))
+}
 
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
+
+/// WebSocket close code sent to a client whose session was taken over by another
+/// connection (another tab); the frontend must not auto-reconnect on it.
+pub const SUPERSEDED_CLOSE_CODE: u16 = 4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveSessionPhase {
@@ -147,6 +161,13 @@ impl<M: Sheddable + From<SessionPhase>> Outbox<M> {
         }
     }
 
+    /// Queue structural messages ahead of everything already buffered (they are never shed)
+    fn prepend(&mut self, msgs: Vec<M>) {
+        for msg in msgs.into_iter().rev() {
+            self.buffer.push_front(msg);
+        }
+    }
+
     fn drain(&mut self) -> Vec<M> {
         self.phase_queued = false;
         self.buffer.drain(..).collect()
@@ -173,6 +194,10 @@ pub struct WebSession<M> {
 
     is_dead: AtomicBool,
     disconnect_timer: Mutex<Option<JoinHandle<()>>>,
+    /// The WebSocket currently attached (generation, stop token). A new attach cancels the
+    /// previous one so a half-dead socket (phone resumed from background) can't keep
+    /// draining the buffer or reap the session when it finally times out.
+    attachment: Mutex<AttachmentSlot>,
     /// Out-of-band activity (e.g. an HTTP file transfer) that must keep the session alive
     /// even when no WebSocket is attached; see [`WebSession::hold_alive`].
     activity: Arc<AtomicUsize>,
@@ -210,6 +235,7 @@ impl<M: Sheddable + From<SessionPhase>> WebSession<M> {
             output_notify: Notify::new(),
             is_dead: AtomicBool::new(false),
             disconnect_timer: Mutex::new(None),
+            attachment: Mutex::new(AttachmentSlot::default()),
             activity: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -233,6 +259,13 @@ impl<M: Sheddable + From<SessionPhase>> WebSession<M> {
         self.transition(SessionPhase::Closed { reason, message })
             .await;
         self.is_dead.store(true, Ordering::Relaxed);
+        self.output_notify.notify_waiters();
+    }
+
+    /// Queue messages ahead of the buffered output, e.g. to tell a reattaching client
+    /// which channels exist before it receives their output.
+    pub async fn push_front(&self, msgs: Vec<M>) {
+        self.outbox.lock().await.prepend(msgs);
         self.output_notify.notify_waiters();
     }
 
@@ -305,7 +338,7 @@ impl<M: Sheddable + From<SessionPhase>> WebSession<M> {
         let activity = self.activity.clone();
         let timer = tokio::spawn(async move {
             loop {
-                tokio::time::sleep(DISCONNECT_GRACE).await;
+                tokio::time::sleep(disconnect_grace()).await;
                 if activity.load(Ordering::Acquire) == 0 {
                     break;
                 }
@@ -319,6 +352,58 @@ impl<M: Sheddable + From<SessionPhase>> WebSession<M> {
         if let Some(handle) = self.disconnect_timer.lock().await.take() {
             handle.abort();
         }
+    }
+
+    /// Register a newly attached WebSocket, superseding (and stopping) any previous one.
+    /// Call this before queuing replay messages for the new client, so the superseded
+    /// socket can't drain them; then hand the result to [`run_stream_loop`].
+    pub async fn attach(&self) -> Attachment {
+        let attachment = self.attachment.lock().await.attach();
+        self.cancel_disconnect_timer().await;
+        attachment
+    }
+
+    /// Unregister a WebSocket. Returns false if a newer one has replaced it meanwhile.
+    async fn detach(&self, attachment: &Attachment) -> bool {
+        self.attachment.lock().await.detach(attachment)
+    }
+}
+
+/// A WebSocket's claim on a [`WebSession`]; see [`WebSession::attach`].
+pub struct Attachment {
+    generation: u64,
+    token: CancellationToken,
+}
+
+/// Tracks which WebSocket currently owns a session.
+#[derive(Default)]
+struct AttachmentSlot {
+    generation: u64,
+    current: Option<(u64, CancellationToken)>,
+}
+
+impl AttachmentSlot {
+    fn attach(&mut self) -> Attachment {
+        self.generation += 1;
+        let token = CancellationToken::new();
+        if let Some((_, previous)) = self.current.replace((self.generation, token.clone())) {
+            previous.cancel();
+        }
+        Attachment {
+            generation: self.generation,
+            token,
+        }
+    }
+
+    fn detach(&mut self, attachment: &Attachment) -> bool {
+        let is_current = self
+            .current
+            .as_ref()
+            .is_some_and(|(generation, _)| *generation == attachment.generation);
+        if is_current {
+            self.current = None;
+        }
+        is_current
     }
 }
 
@@ -486,6 +571,7 @@ impl<S: ManagedSession> ClientManager<S> {
 
 pub async fn run_stream_loop<S, M, Fut>(
     session: &Arc<S>,
+    attachment: Attachment,
     registry: ClientManager<S>,
     socket: WebSocketStream,
     encode: impl Fn(&M) -> Message,
@@ -501,10 +587,18 @@ pub async fn run_stream_loop<S, M, Fut>(
     keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     keepalive.tick().await; // consume the immediate first tick
 
+    let mut superseded = false;
     loop {
         let notified = session.wait_buffer();
         tokio::pin!(notified);
         notified.as_mut().enable();
+
+        // A newer WebSocket took over. Checked before draining: the new socket's replay
+        // messages are queued right after it cancels us and must not end up here.
+        if attachment.token.is_cancelled() {
+            superseded = true;
+            break;
+        }
 
         // flush entire outbound buffer before reading inputs
         let mut closed = false;
@@ -524,6 +618,13 @@ pub async fn run_stream_loop<S, M, Fut>(
         }
 
         tokio::select! {
+            biased;
+
+            () = attachment.token.cancelled() => {
+                superseded = true;
+                break;
+            }
+
             () = notified.as_mut() => {}
 
             maybe_msg = stream.next() => {
@@ -542,7 +643,22 @@ pub async fn run_stream_loop<S, M, Fut>(
         }
     }
 
-    session.start_disconnect_timer(registry).await;
+    if superseded {
+        // Tell the browser why, so it doesn't reconnect and take the session back
+        // (two tabs would otherwise fight over it forever)
+        let _ = sink
+            .send(Message::Close(Some((
+                CloseCode::from(SUPERSEDED_CLOSE_CODE),
+                "superseded".into(),
+            ))))
+            .await;
+    }
+
+    // Only the socket currently attached starts the grace timer: a superseded one closing
+    // late must not reap a session that is in use again.
+    if session.detach(&attachment).await {
+        session.start_disconnect_timer(registry).await;
+    }
 }
 
 #[cfg(test)]
@@ -597,5 +713,36 @@ mod tests {
         outbox.replay_phase();
 
         assert_eq!(outbox.drain(), vec![TestMessage(SessionPhase::Connected)]);
+    }
+
+    #[test]
+    fn new_attachment_supersedes_old() {
+        let mut slot = AttachmentSlot::default();
+        let first = slot.attach();
+        let second = slot.attach();
+        assert!(first.token.is_cancelled());
+        assert!(!second.token.is_cancelled());
+        // the superseded socket closing late must not count as the session detaching
+        assert!(!slot.detach(&first));
+        assert!(slot.detach(&second));
+        assert!(!slot.detach(&second));
+    }
+
+    #[test]
+    fn prepend_goes_ahead_of_buffered_output() {
+        let mut ob = outbox();
+        ob.enqueue(TestMessage(SessionPhase::Connecting));
+        ob.prepend(vec![
+            TestMessage(SessionPhase::AwaitingApproval),
+            TestMessage(SessionPhase::Connected),
+        ]);
+        assert_eq!(
+            ob.drain(),
+            vec![
+                TestMessage(SessionPhase::AwaitingApproval),
+                TestMessage(SessionPhase::Connected),
+                TestMessage(SessionPhase::Connecting),
+            ]
+        );
     }
 }

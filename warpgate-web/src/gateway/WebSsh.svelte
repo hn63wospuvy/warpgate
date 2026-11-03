@@ -36,6 +36,7 @@
     import { api, ResponseError, type WebClientSessionInfo } from './lib/api'
     import {
         ReconnectingWebSocket,
+        type SessionLiveness,
         SocketState,
     } from './lib/ReconnectingWebSocket.svelte'
     import { closeReasonText, type SessionPhase } from './lib/webClientSession'
@@ -166,10 +167,13 @@
             return 'Starting session…'
         }
         if (sessionNotFound) {
-            return 'Session not found'
+            return everConnected ? 'Session ended' : 'Session not found'
         }
         if (phase?.phase === 'closed') {
             return 'Session closed'
+        }
+        if (ws?.superseded) {
+            return 'Open in another window'
         }
         if (ws?.state === SocketState.Disconnected) {
             return 'Disconnected'
@@ -177,15 +181,23 @@
         if (phase?.phase === 'awaiting_approval') {
             return 'Waiting for approval…'
         }
-        if (ws?.state === SocketState.Connecting && ws.attempt > 0) {
-            return `Reconnecting (attempt ${ws.attempt})…`
+        if (everConnected && ws?.state !== SocketState.Connected) {
+            return 'Reconnecting…'
         }
         return 'Connecting…'
     })
 
     const banner = $derived.by(() => {
         if (sessionNotFound) {
-            return 'Session not found. It may have expired or been closed.'
+            return everConnected
+                ? 'This session ended while you were away (it closes after a period with no browser attached). Start a new one to continue.'
+                : 'Session not found. It may have expired or been closed.'
+        }
+        if (ws?.superseded) {
+            return 'This session is now open in another tab or device.'
+        }
+        if (everConnected && ws && ws.attempt >= 2) {
+            return 'Connection lost. Trying to reconnect…'
         }
         if (phase?.phase === 'closed') {
             return closeReasonText(phase)
@@ -296,11 +308,62 @@
         }
         ws = new ReconnectingWebSocket({
             url: `wss://${location.host}/@warpgate/api/web-ssh/sessions/${sessionId}/stream`,
-            onOpen: () => null,
+            onOpen: resyncSizes,
             onMessage: data =>
                 onMessage(JSON.parse(data as string) as ServerMessage),
+            checkSession,
         })
         ws.connect()
+    }
+
+    /** Asked by the socket after a failed reconnect: is there still a session? */
+    async function checkSession(): Promise<SessionLiveness> {
+        if (!sessionId) {
+            return 'gone'
+        }
+        try {
+            await api.getWebSshSession({ sessionId })
+            return 'alive'
+        } catch (e) {
+            if (await handleReauthError(e)) {
+                return 'auth'
+            }
+            if (e instanceof ResponseError && e.response.status === 404) {
+                sessionNotFound = true
+                return 'gone'
+            }
+            // Offline or a server hiccup: keep trying
+            return 'alive'
+        }
+    }
+
+    /** The screen may have rotated or resized while the socket was down */
+    function resyncSizes() {
+        for (const id of channelOrder) {
+            const size = tabs[id]?.getSize()
+            if (size && !channels.get(id)?.closed) {
+                send({ type: 'resize', channel_id: id, ...size })
+            }
+        }
+    }
+
+    /** Remembers which target a session was opened for, to offer starting a new one */
+    const TARGET_KEY = (id: string) => `warpgateWebSshTarget:${id}`
+
+    async function startNewSession() {
+        let targetId =
+            (sessionId && sessionStorage.getItem(TARGET_KEY(sessionId))) || null
+        if (!targetId && sessionInfo) {
+            const name = sessionInfo.targetName
+            const targets = await api.getTargets({}).catch(() => [])
+            targetId = targets.find(t => t.name === name)?.id ?? null
+        }
+        if (!targetId) {
+            goToTargets()
+            return
+        }
+        location.hash = `#/web-ssh/start/${targetId}`
+        location.reload()
     }
 
     function send(msg: ClientMessage) {
@@ -389,6 +452,10 @@
     }
 
     function openChannel(id: string) {
+        // Replayed on every reattach; a page that already has the tab keeps it
+        if (channels.has(id)) {
+            return
+        }
         channels.set(id, {
             id,
             label: `Shell ${channelOrder.length + 1}`,
@@ -472,6 +539,7 @@
             createWebSshSessionBody: { targetId },
         })
         sessionId = id
+        sessionStorage.setItem(TARGET_KEY(id), targetId)
         history.replaceState(history.state, '', `#/web-ssh/${id}`)
     }
 
@@ -683,9 +751,33 @@
     {#if banner}
         <div class="banner" class:closed role="status">
             <span>{banner}</span>
-            {#if closed}
+            {#if sessionNotFound && everConnected}
+                <button
+                    type="button"
+                    class="banner-btn"
+                    onclick={startNewSession}
+                >
+                    Start new session
+                </button>
+            {:else if closed}
                 <button type="button" class="banner-btn" onclick={goToTargets}>
                     Back to targets
+                </button>
+            {:else if ws?.superseded}
+                <button
+                    type="button"
+                    class="banner-btn"
+                    onclick={() => ws?.reconnectNow()}
+                >
+                    Use here
+                </button>
+            {:else if everConnected && ws && ws.attempt >= 2}
+                <button
+                    type="button"
+                    class="banner-btn"
+                    onclick={() => ws?.reconnectNow()}
+                >
+                    Reconnect now
                 </button>
             {:else if notice && banner === notice}
                 <button

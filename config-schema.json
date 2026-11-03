@@ -26,7 +26,8 @@
         "proxy_protocol": false,
         "session_max_age": "30m",
         "sni_certificates": [],
-        "trust_x_forwarded_headers": false
+        "trust_x_forwarded_headers": false,
+        "web_client_disconnect_grace": "15m"
       }
     },
     "kubernetes": {
@@ -189,6 +190,11 @@
         "trust_x_forwarded_headers": {
           "type": "boolean",
           "default": false
+        },
+        "web_client_disconnect_grace": {
+          "description": "How long a browser SSH/desktop session stays alive with no browser attached\n(tab in the background, phone switched to another app, network drop) before\nit is closed. Reopening the page within this time resumes the session.",
+          "type": "string",
+          "default": "15m"
         }
       }
     },

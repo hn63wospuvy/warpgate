@@ -43,11 +43,15 @@ pub async fn ws_handler(
     let session_keepalive = session_keepalive.map(|x| x.guard());
 
     Ok(ws.on_upgrade(move |socket| async move {
+        // Take the session over from any previous socket before queuing replays for this one
+        let attachment = session.attach().await;
+        session.replay_channels().await;
         session.replay_phase().await;
 
         let input_session = session.clone();
         run_stream_loop(
             &session,
+            attachment,
             registry,
             socket,
             |msg| Message::Text(serde_json::to_string(msg).unwrap_or_default()),

@@ -38,6 +38,8 @@ pub async fn ws_handler(
     let session_keepalive = session_keepalive.map(|x| x.guard());
 
     Ok(ws.on_upgrade(move |socket| async move {
+        // Take the session over from any previous socket before queuing replays for this one
+        let attachment = session.attach().await;
         // Hand the viewer a base image before anything else. Without it a fresh attach —
         // a page reload, or a backend that painted before the socket arrived — would apply
         // deltas to a blank canvas and show a black screen until the target next repainted
@@ -50,6 +52,7 @@ pub async fn ws_handler(
         let input_session = session.clone();
         run_stream_loop(
             &session,
+            attachment,
             registry,
             socket,
             |msg| match msg.ws_payload() {

@@ -13,6 +13,7 @@ use defaults::{
     _default_mysql_listen, _default_postgres_listen, _default_rdp_listen, _default_recordings_path,
     _default_retention, _default_session_max_age, _default_ssh_inactivity_timeout,
     _default_ssh_listen, _default_ssh_target_handshake_timeout, _default_vnc_listen,
+    _default_web_client_disconnect_grace,
 };
 use poem::http::uri::Authority;
 use poem_openapi::{Object, Union};
@@ -543,6 +544,16 @@ pub struct HttpConfig {
     #[schemars(with = "String")]
     pub cookie_max_age: Duration,
 
+    /// How long a browser SSH/desktop session stays alive with no browser attached
+    /// (tab in the background, phone switched to another app, network drop) before
+    /// it is closed. Reopening the page within this time resumes the session.
+    #[serde(
+        default = "_default_web_client_disconnect_grace",
+        with = "humantime_serde"
+    )]
+    #[schemars(with = "String")]
+    pub web_client_disconnect_grace: Duration,
+
     #[serde(default)]
     pub sni_certificates: Vec<SniCertificateConfig>,
 }
@@ -559,6 +570,7 @@ impl Default for HttpConfig {
             trust_x_forwarded_headers: false,
             session_max_age: _default_session_max_age(),
             cookie_max_age: _default_cookie_max_age(),
+            web_client_disconnect_grace: _default_web_client_disconnect_grace(),
             sni_certificates: vec![],
         }
     }

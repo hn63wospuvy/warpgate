@@ -120,6 +120,9 @@ impl ProtocolServer for HTTPProtocolServer {
 
         let (cookie_max_age, session_max_age) = {
             let config = self.services.config.lock().await;
+            warpgate_web_clients_common::set_disconnect_grace(
+                config.store.http.web_client_disconnect_grace,
+            );
             (
                 config.store.http.cookie_max_age,
                 config.store.http.session_max_age,
