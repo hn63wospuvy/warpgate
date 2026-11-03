@@ -32,10 +32,12 @@ pub fn authorization_token<'a>(req: &'a Request, scheme: &str) -> Option<&'a str
         })
 }
 
+// script-src wasm-unsafe-eval for the SQLite viewer (sql.js); it allows compiling
+// WebAssembly only, not JS eval
 // style-src unsafe-inline for Svelte
 // img-src data: for TOTP codes
 pub const WARPGATE_CSP: &str = "default-src 'self'; \
-script-src 'self'; \
+script-src 'self' 'wasm-unsafe-eval'; \
 style-src 'self' 'unsafe-inline'; \
 img-src 'self' data:; \
 font-src 'self' data:; \
@@ -63,8 +65,8 @@ pub fn warpgate_csp_with_connect_src(extra_origin: Option<&str>) -> String {
 /// redirect interstitial). The same nonce must appear on the `<script>` tag.
 pub fn warpgate_csp_with_script_nonce(nonce: &str) -> String {
     WARPGATE_CSP.replace(
-        "script-src 'self';",
-        &format!("script-src 'self' 'nonce-{nonce}';"),
+        "script-src 'self' 'wasm-unsafe-eval';",
+        &format!("script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}';"),
     )
 }
 
