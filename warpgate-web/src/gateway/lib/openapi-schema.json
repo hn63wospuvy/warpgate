@@ -3797,6 +3797,11 @@
           },
           "default_database_name": {
             "type": "string"
+          },
+          "last_used": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Start of the current user's most recent session to this target"
           }
         }
       },

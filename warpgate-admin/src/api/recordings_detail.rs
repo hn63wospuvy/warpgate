@@ -9,7 +9,7 @@ use poem::web::websocket::{Message, WebSocket, WebSocketStream};
 use poem::web::{Data, Redirect, StaticFileRequest};
 use poem::{IntoResponse, handler};
 use poem_openapi::payload::Json;
-use poem_openapi::{ApiResponse, OpenApi};
+use poem_openapi::{ApiResponse, Object, OpenApi};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, BufReader};
@@ -28,10 +28,18 @@ use crate::api::common::require_cluster_or_admin_permission;
 
 pub struct Api;
 
+#[derive(Object)]
+struct RecordingDetail {
+    #[oai(flatten)]
+    recording: Recording::Model,
+    /// Storage size; absent when unknown (e.g. completed recordings on S3)
+    size_bytes: Option<u64>,
+}
+
 #[derive(ApiResponse)]
 enum GetRecordingResponse {
     #[oai(status = 200)]
-    Ok(Json<Recording::Model>),
+    Ok(Json<RecordingDetail>),
     #[oai(status = 404)]
     NotFound,
 }
@@ -58,7 +66,19 @@ impl Api {
             .map_err(InternalServerError)?;
 
         match recording {
-            Some(recording) => Ok(GetRecordingResponse::Ok(Json(recording))),
+            Some(recording) => {
+                let size_bytes = admin
+                    .services()
+                    .recordings
+                    .sizes(std::slice::from_ref(&recording))
+                    .await
+                    .pop()
+                    .flatten();
+                Ok(GetRecordingResponse::Ok(Json(RecordingDetail {
+                    recording,
+                    size_bytes,
+                })))
+            }
             None => Ok(GetRecordingResponse::NotFound),
         }
     }

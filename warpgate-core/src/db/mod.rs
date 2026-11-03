@@ -1,13 +1,15 @@
+use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::Result;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ColumnTrait, ConnectOptions, Database, DatabaseConnection, DbErr, EntityOrSelect, EntityTrait,
-    QueryFilter, QuerySelect, SqlErr,
+    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbErr,
+    EntityOrSelect, EntityTrait, QueryFilter, QuerySelect, SqlErr,
 };
 use time::OffsetDateTime;
 use tracing::error;
+use uuid::Uuid;
 use warpgate_common::helpers::fs::secure_file;
 use warpgate_common::{GlobalParams, TargetSessionId, WarpgateConfig};
 use warpgate_db_entities::Parameters::ConfigMigrationValues;
@@ -250,6 +252,27 @@ pub async fn cleanup_db(
     Ok(())
 }
 
+/// When the user last opened each target: the start of their most recent
+/// target session per target id, in a single grouped query. Targets the user
+/// never used are absent.
+pub async fn last_used_targets<C: ConnectionTrait>(
+    db: &C,
+    user_id: Uuid,
+) -> Result<HashMap<Uuid, OffsetDateTime>, DbErr> {
+    Ok(TargetSession::Entity::find()
+        .select_only()
+        .column(TargetSession::Column::TargetId)
+        .column_as(TargetSession::Column::Started.max(), "last_used")
+        .inner_join(UserSession::Entity)
+        .filter(UserSession::Column::UserId.eq(user_id))
+        .group_by(TargetSession::Column::TargetId)
+        .into_tuple::<(Uuid, OffsetDateTime)>()
+        .all(db)
+        .await?
+        .into_iter()
+        .collect())
+}
+
 #[cfg(all(test, feature = "sqlite"))]
 mod tests {
     use sea_orm::ActiveValue::Set;
@@ -325,5 +348,55 @@ mod tests {
             );
         }
         assert_eq!(HttpSession::Entity::find().count(&db).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn last_used_targets_is_the_latest_start_per_target_for_that_user() {
+        set_config_migration_values(ConfigMigrationValues::default());
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        migrate_database(&db).await.unwrap();
+
+        let user = Uuid::new_v4();
+        let (web, db_target, unused) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let at = |minutes: i64| {
+            OffsetDateTime::from_unix_timestamp(1_700_000_000 + minutes * 60).unwrap()
+        };
+        let open_target =
+            |parent: Uuid, target_id: Uuid, started: OffsetDateTime| TargetSession::ActiveModel {
+                id: Set(TargetSessionId(Uuid::new_v4())),
+                user_session_id: Set(warpgate_common::UserSessionId(parent)),
+                target_snapshot: Set("{}".into()),
+                target_id: Set(target_id),
+                started: Set(started),
+                ended: Set(None),
+                ticket_id: Set(None),
+                node_id: Set(None),
+            };
+
+        for (target_id, started) in [(web, at(1)), (web, at(30)), (db_target, at(5))] {
+            let parent = open_session_for_user(&db, None, user).await;
+            TargetSession::Entity::insert(open_target(parent, target_id, started))
+                .exec_without_returning(&db)
+                .await
+                .unwrap();
+        }
+        // Someone else's later use doesn't count
+        let other = open_session(&db, None).await;
+        TargetSession::Entity::insert(open_target(other, db_target, at(99)))
+            .exec_without_returning(&db)
+            .await
+            .unwrap();
+
+        let last_used = last_used_targets(&db, user).await.unwrap();
+        assert_eq!(last_used.len(), 2);
+        assert_eq!(last_used[&web], at(30));
+        assert_eq!(last_used[&db_target], at(5));
+        assert!(!last_used.contains_key(&unused));
+        assert!(
+            last_used_targets(&db, Uuid::new_v4())
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }

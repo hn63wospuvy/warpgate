@@ -570,3 +570,50 @@ async fn a_recorder_cancelled_while_opening_its_files_does_not_end() {
     assert_eq!(h.ended().await, None);
     assert!(exists(&h.scratch(RecordingFile::NDJsonData).await));
 }
+
+/// A recording's size is the sum of its files on disk; one completed on S3 is
+/// not probed and has no known size.
+#[tokio::test]
+async fn recording_sizes_come_from_file_metadata() {
+    let h = Harness::new(None).await;
+    let recording: TwoFiles = h
+        .recordings
+        .start(&h.session_id, None, ())
+        .await
+        .unwrap()
+        .unwrap();
+    recording.data.write(b"0123456789").await.unwrap();
+    recording.index.write(b"abc").await.unwrap();
+    drop(recording);
+    h.wait_for_writers(0).await;
+
+    let model = h.recording().await;
+    let mut missing = model.clone();
+    missing.id = Uuid::new_v4();
+    missing.name = "gone".into();
+    assert_eq!(
+        h.recordings.sizes(&[model, missing]).await,
+        vec![Some(13), None]
+    );
+
+    let h = Harness::new(Some(FakeS3::default())).await;
+    let recording: TwoFiles = h
+        .recordings
+        .start(&h.session_id, None, ())
+        .await
+        .unwrap()
+        .unwrap();
+    recording.data.write(b"0123456789").await.unwrap();
+    // The write lands in the scratch asynchronously
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while h.recordings.sizes(&[h.recording().await]).await != vec![Some(10)] {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("an in-progress S3 recording is sized from its local scratch");
+    drop(recording);
+    h.wait_for_writers(0).await;
+    assert!(h.ended().await.is_some());
+    assert_eq!(h.recordings.sizes(&[h.recording().await]).await, vec![None]);
+}

@@ -5,10 +5,12 @@ use poem_openapi::payload::Json;
 use poem_openapi::{ApiResponse, Object, OpenApi};
 use sea_orm::EntityTrait;
 use serde::Serialize;
+use time::OffsetDateTime;
 use uuid::Uuid;
 use warpgate_common::{Target as TargetConfig, WarpgateError};
 use warpgate_common_http::{RequestAuthorization, SessionAuthorization};
 use warpgate_core::ConfigProvider;
+use warpgate_core::db::last_used_targets;
 use warpgate_db_entities::Target::fuzzy_filter_targets;
 use warpgate_db_entities::TargetGroup::BootstrapThemeColor;
 use warpgate_db_entities::{Target, TargetGroup};
@@ -33,6 +35,8 @@ pub struct TargetSnapshot {
     pub external_host: Option<String>,
     pub group: Option<GroupInfo>,
     pub default_database_name: Option<String>,
+    /// Start of the current user's most recent session to this target
+    pub last_used: Option<OffsetDateTime>,
 }
 
 #[derive(ApiResponse)]
@@ -80,6 +84,13 @@ impl Api {
             }
         }
 
+        let user_id = ctx.auth.user_id();
+        let last_used = if targets.is_empty() || user_id.is_nil() {
+            HashMap::new()
+        } else {
+            last_used_targets(&services.db, user_id).await?
+        };
+
         let result: Vec<TargetSnapshot> = targets
             .into_iter()
             .map(|t| {
@@ -102,6 +113,7 @@ impl Api {
                         .default_database_name()
                         .map(ToString::to_string),
                     group,
+                    last_used: last_used.get(&t.id).copied(),
                 }
             })
             .collect();

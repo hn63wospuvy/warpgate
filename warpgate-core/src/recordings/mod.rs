@@ -293,6 +293,23 @@ impl SessionRecordings {
         self.storage().await?.remove(session_id, name).await
     }
 
+    /// The storage size of each recording, in order (see `Storage::local_size`
+    /// for when it is `None`). Reads file metadata only, never contents.
+    pub async fn sizes(&self, recordings: &[Recording::Model]) -> Vec<Option<u64>> {
+        let storage = match self.storage().await {
+            Ok(storage) => storage,
+            Err(error) => {
+                warn!(%error, "Could not load the recordings storage to size recordings");
+                return vec![None; recordings.len()];
+            }
+        };
+        let mut sizes = Vec::with_capacity(recordings.len());
+        for recording in recordings {
+            sizes.push(storage.local_size(recording).await);
+        }
+        sizes
+    }
+
     /// Open a recording file as a streaming reader (local file or S3 object),
     /// without buffering the whole thing. Used by endpoints that transform the
     /// file server-side.
