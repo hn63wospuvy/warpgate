@@ -1,10 +1,15 @@
 <script lang="ts">
     import {
-        faGear,
-        faMinus,
-        faPlus,
-        faTimes,
-    } from '@fortawesome/free-solid-svg-icons'
+        ArrowLeft,
+        FolderOpen,
+        Minus,
+        Plus,
+        Power,
+        Settings,
+        Terminal,
+        Upload,
+        X,
+    } from '@lucide/svelte'
     import {
         Button,
         Dropdown,
@@ -18,19 +23,24 @@
     import ConnectionInstructions from 'common/ConnectionInstructions.svelte'
     import { stringifyError } from 'common/errors'
     import { handleReauthError } from 'common/reauth'
-    import WebClientStatus from 'common/WebClientStatus.svelte'
+    import ThemeToggle from 'common/shell/ThemeToggle.svelte'
+    import Toaster from 'common/ui/Toaster.svelte'
+    import { showToast } from 'common/ui/toast'
+    import { SftpClient } from 'gateway/lib/sftp'
     import { reloadServerInfo, serverInfo } from 'gateway/lib/store'
     import { onDestroy, onMount, tick } from 'svelte'
     import { SvelteMap } from 'svelte/reactivity'
-    import Fa from 'svelte-fa'
-    import { loadTheme } from 'theme'
+    import { push } from 'svelte-spa-router'
     import { api, ResponseError, type WebClientSessionInfo } from './lib/api'
     import {
         ReconnectingWebSocket,
         SocketState,
     } from './lib/ReconnectingWebSocket.svelte'
-    import type { SessionPhase } from './lib/webClientSession'
+    import { closeReasonText, type SessionPhase } from './lib/webClientSession'
     import SshTerminalTab, { THEME } from './WebSshTab.svelte'
+    import FilesPanel from './web-ssh/FilesPanel.svelte'
+    import { formatDuration, shortPath } from './web-ssh/format'
+    import { TransferManager } from './web-ssh/transfers.svelte'
 
     // Match both routes (start & viewer)
     interface Props {
@@ -66,6 +76,8 @@
         id: string
         label: string
         terminalTitle: string | undefined
+        /** Working directory reported by the shell via OSC 7 */
+        cwd: string | null
         closed: boolean
     }
 
@@ -112,7 +124,149 @@
     const connected = $derived(
         phase?.phase === 'connected' && ws?.state === SocketState.Connected,
     )
+    const closed = $derived(phase?.phase === 'closed' || sessionNotFound)
 
+    // --- Session timer ---------------------------------------------------
+    let connectedAt: number | null = $state(null)
+    let now = $state(Date.now())
+    const clock = setInterval(() => {
+        if (!closed) {
+            now = Date.now()
+        }
+    }, 1000)
+    const sessionTime = $derived(
+        connectedAt ? formatDuration((now - connectedAt) / 1000) : '00:00:00',
+    )
+
+    const statusText = $derived.by(() => {
+        if (opening) {
+            return 'Starting session…'
+        }
+        if (sessionNotFound) {
+            return 'Session not found'
+        }
+        if (phase?.phase === 'closed') {
+            return 'Session closed'
+        }
+        if (ws?.state === SocketState.Disconnected) {
+            return 'Disconnected'
+        }
+        if (phase?.phase === 'awaiting_approval') {
+            return 'Waiting for approval…'
+        }
+        if (ws?.state === SocketState.Connecting && ws.attempt > 0) {
+            return `Reconnecting (attempt ${ws.attempt})…`
+        }
+        return 'Connecting…'
+    })
+
+    const banner = $derived.by(() => {
+        if (sessionNotFound) {
+            return 'Session not found. It may have expired or been closed.'
+        }
+        if (phase?.phase === 'closed') {
+            return closeReasonText(phase)
+        }
+        if (phase?.phase === 'awaiting_approval') {
+            return 'Waiting for an administrator to approve this session…'
+        }
+        return notice
+    })
+
+    // --- Files panel -----------------------------------------------------
+    let viewportWidth = $state(window.innerWidth)
+    const layout = $derived<'split' | 'drawer' | 'tab'>(
+        viewportWidth <= 860
+            ? 'tab'
+            : viewportWidth < 1100
+              ? 'drawer'
+              : 'split',
+    )
+    let filesOpen = $state(window.innerWidth >= 1100)
+    let mobileTab = $state<'terminal' | 'files'>('terminal')
+    let everConnected = $state(false)
+    let sftpUnavailable: string | null = $state(null)
+    let sftpNoticeDismissed = $state(false)
+    let sftpProbed = $state(false)
+    let filesPath: string | null = $state(null)
+    let filesHome: string | null = $state(null)
+    let termDrag = $state(false)
+
+    const sftp = $derived(sessionId ? new SftpClient(sessionId) : null)
+    let transfers: TransferManager | null = null
+    const getTransfers = (client: SftpClient) => {
+        if (!transfers) {
+            transfers = new TransferManager(client)
+        }
+        return transfers
+    }
+
+    const terminalCwd = $derived(
+        activeChannelId ? (channels.get(activeChannelId)?.cwd ?? null) : null,
+    )
+    const filesMounted = $derived(
+        !!sftp && everConnected && !sftpUnavailable && !closed,
+    )
+    const filesAvailable = $derived(filesMounted && connected && sftpProbed)
+    const filesVisible = $derived(
+        filesAvailable &&
+            (layout === 'tab' ? mobileTab === 'files' : filesOpen),
+    )
+    const dropDir = $derived(terminalCwd ?? filesPath)
+    const activeTransfers = $derived(
+        filesMounted && sftp ? getTransfers(sftp).activeCount : 0,
+    )
+
+    $effect(() => {
+        if (!filesAvailable && mobileTab === 'files') {
+            mobileTab = 'terminal'
+        }
+    })
+
+    function toggleFiles() {
+        filesOpen = !filesOpen
+    }
+
+    function hasFiles(e: DragEvent): boolean {
+        return !!e.dataTransfer?.types.includes('Files')
+    }
+
+    function onTermDragOver(e: DragEvent) {
+        if (!filesAvailable || !dropDir || !hasFiles(e)) {
+            return
+        }
+        e.preventDefault()
+        if (e.dataTransfer) {
+            e.dataTransfer.dropEffect = 'copy'
+        }
+        termDrag = true
+    }
+
+    function onTermDragLeave(e: DragEvent) {
+        const el = e.currentTarget as HTMLElement
+        if (el.contains(e.relatedTarget as Node | null)) {
+            return
+        }
+        termDrag = false
+    }
+
+    function onTermDrop(e: DragEvent) {
+        if (!hasFiles(e)) {
+            return
+        }
+        e.preventDefault()
+        termDrag = false
+        const files = Array.from(e.dataTransfer?.files ?? [])
+        if (!files.length || !sftp || !dropDir) {
+            return
+        }
+        getTransfers(sftp).upload(files, dropDir)
+        showToast(
+            `Uploading ${files.length} file${files.length > 1 ? 's' : ''} to ${shortPath(dropDir, filesHome)}`,
+        )
+    }
+
+    // --- Stream ----------------------------------------------------------
     function startStream() {
         if (!sessionId) {
             return
@@ -158,6 +312,10 @@
                 // the server replays the phase on every attach, so act on transitions only
                 const wasConnected = phase?.phase === 'connected'
                 phase = msg
+                if (msg.phase === 'connected') {
+                    everConnected = true
+                    connectedAt ??= Date.now()
+                }
                 if (
                     msg.phase === 'connected' &&
                     !wasConnected &&
@@ -212,10 +370,18 @@
             id,
             label: `Shell ${channelOrder.length + 1}`,
             terminalTitle: undefined,
+            cwd: null,
             closed: false,
         })
         channelOrder = [...channelOrder, id]
         activeChannelId = id
+    }
+
+    function updateChannel(id: string, patch: Partial<ChannelState>) {
+        const ch = channels.get(id)
+        if (ch) {
+            channels.set(id, { ...ch, ...patch })
+        }
     }
 
     async function switchToChannel(id: string) {
@@ -238,6 +404,10 @@
 
     function observeResize(node: HTMLElement) {
         const resizeObserver = new ResizeObserver(() => {
+            // A hidden terminal would be resized down to a single row
+            if (!node.clientWidth || !node.clientHeight) {
+                return
+            }
             if (activeChannelId) {
                 tabs[activeChannelId]?.fit()
             }
@@ -250,12 +420,28 @@
         }
     }
 
+    function goToTargets() {
+        push('/')
+    }
+
     async function disconnect() {
+        transfers?.cancelAll()
         ws?.close()
         if (sessionId) {
             await api.deleteWebSshSession({ sessionId })
         }
         window.close()
+        // window.close() only works for windows opened by a script
+        setTimeout(() => {
+            if (!window.closed) {
+                showToast(
+                    sessionInfo
+                        ? `Disconnected from ${sessionInfo.targetName}`
+                        : 'Disconnected',
+                )
+                push('/')
+            }
+        }, 150)
     }
 
     async function startSession(targetId: string): Promise<void> {
@@ -310,106 +496,62 @@
     })
 
     onDestroy(() => {
+        clearInterval(clock)
+        transfers?.cancelAll()
         ws?.close()
+        document.title = originalTitle
     })
-
-    loadTheme('dark')
 </script>
 
-<div
-    class="ssh-web-client d-flex flex-column"
-    use:observeResize
-    style={`background-color: ${THEME.background}`}
->
-    <div class="terminal-area flex-grow-1 position-relative">
-        {#each channelOrder as id (id)}
-            {@const channel = channels.get(id)}
-            {#if channel}
-                <SshTerminalTab
-                    bind:this={tabs[id]}
-                    active={id === activeChannelId}
-                    {fontSize}
-                    readOnly={!connected}
-                    onInput={data =>
-                        send({
-                            type: 'input',
-                            channel_id: id,
-                            data: bytesToBase64(data),
-                        })}
-                    onResize={(cols, rows) =>
-                        send({ type: 'resize', channel_id: id, cols, rows })}
-                    onTitleChange={title => {
-                        channels.set(id, {
-                            ...channel,
-                            terminalTitle: title,
-                        })
-                    }}
-                />
-            {/if}
-        {/each}
-    </div>
+<svelte:window bind:innerWidth={viewportWidth} />
 
-    <div class="toolbar d-flex align-items-center gap-2 p-2">
-        <div class="tab-bar d-flex align-items-stretch gap-2 flex-grow-1">
-            {#each channelOrder as id (id)}
-                {@const ch = channels.get(id)}
-                {#if ch}
-                    <!-- biome-ignore lint/a11y/useSemanticElements: nested -->
-                    <div
-                        class="tab btn btn-secondary d-flex align-items-center"
-                        class:active={id === activeChannelId}
-                        tabindex="0"
-                        role="button"
-                        onclick={() => switchToChannel(id)}
-                        onkeydown={e =>
-                            e.key === 'Enter' && switchToChannel(id)}
-                    >
-                        <span class="label"
-                            >{ch.terminalTitle ?? ch.label}</span
-                        >
-                        <button
-                            type="button"
-                            class="btn btn-link btn-sm close-button"
-                            onclick={e => {
-                                e.stopPropagation()
-                                closeTab(id)
-                            }}
-                        >
-                            <Fa icon={faTimes} />
-                        </button>
-                    </div>
-                {/if}
-            {/each}
-
+<div class="wsh">
+    <header class="bar">
+        <button
+            type="button"
+            class="bar-icon ghost"
+            aria-label="Back to targets"
+            title="Back to targets"
+            onclick={goToTargets}
+        >
+            <ArrowLeft size={18} />
+        </button>
+        <div class="target">
+            <div class="target-name">
+                {sessionInfo?.targetName ?? (opening ? 'Starting…' : 'SSH')}
+            </div>
             {#if connected}
-                <button
-                    type="button"
-                    class="btn btn-secondary px-3"
-                    onclick={requestNewChannel}
+                <div
+                    class="rec"
+                    title="Session time. The session is recorded when recording is enabled on this Warpgate instance."
                 >
-                    <Fa icon={faPlus} />
-                </button>
+                    <span class="dot"></span>REC {sessionTime}
+                </div>
+            {:else}
+                <div class="status" class:warn={closed}>{statusText}</div>
             {/if}
         </div>
 
-        {#if !opening}
-            <div class="me-3">
-                <WebClientStatus
-                    {phase}
-                    socket={ws}
-                    {sessionNotFound}
-                    {notice}
-                />
-            </div>
-        {/if}
-
-        {#if phase?.phase !== 'closed' && !sessionNotFound}
-            <Button color="danger" onclick={disconnect}>Disconnect</Button>
+        {#if filesAvailable && layout !== 'tab'}
+            <button
+                type="button"
+                class="bar-btn"
+                class:active={filesOpen}
+                aria-pressed={filesOpen}
+                onclick={toggleFiles}
+            >
+                <FolderOpen size={15} />Files
+            </button>
         {/if}
 
         <Dropdown bind:isOpen={menuOpen}>
-            <DropdownToggle color="secondary" caret={false}>
-                <Fa icon={faGear} />
+            <DropdownToggle
+                class="wsh-bar-icon"
+                color="link"
+                caret={false}
+                aria-label="Terminal settings"
+            >
+                <Settings size={16} />
             </DropdownToggle>
             <DropdownMenu end>
                 <div
@@ -425,7 +567,7 @@
                         }}
                         aria-label="Zoom out"
                     >
-                        <Fa icon={faMinus} />
+                        <Minus size={14} />
                     </button>
                     <span class="text-nowrap ms-auto me-auto">
                         {fontSize}px
@@ -440,7 +582,7 @@
                         }}
                         aria-label="Zoom in"
                     >
-                        <Fa icon={faPlus} />
+                        <Plus size={14} />
                     </button>
                 </div>
                 {#if sessionInfo}
@@ -456,8 +598,204 @@
                 {/if}
             </DropdownMenu>
         </Dropdown>
+
+        <ThemeToggle dark />
+
+        {#if !closed}
+            <button type="button" class="disconnect" onclick={disconnect}>
+                <Power size={14} /><span class="label">Disconnect</span>
+            </button>
+        {/if}
+    </header>
+
+    {#if layout === 'tab' && filesAvailable}
+        <div class="mode-tabs" role="tablist">
+            <button
+                type="button"
+                role="tab"
+                aria-selected={mobileTab === 'terminal'}
+                class:active={mobileTab === 'terminal'}
+                onclick={() => (mobileTab = 'terminal')}
+            >
+                <Terminal size={15} />Terminal
+            </button>
+            <button
+                type="button"
+                role="tab"
+                aria-selected={mobileTab === 'files'}
+                class:active={mobileTab === 'files'}
+                onclick={() => (mobileTab = 'files')}
+            >
+                <FolderOpen size={15} />Files
+                {#if activeTransfers}
+                    <span class="badge-count">{activeTransfers}</span>
+                {/if}
+            </button>
+        </div>
+    {/if}
+
+    {#if banner}
+        <div class="banner" class:closed role="status">
+            <span>{banner}</span>
+            {#if closed}
+                <button type="button" class="banner-btn" onclick={goToTargets}>
+                    Back to targets
+                </button>
+            {:else if notice && banner === notice}
+                <button
+                    type="button"
+                    class="banner-x"
+                    aria-label="Dismiss"
+                    onclick={() => (notice = null)}
+                >
+                    <X size={14} />
+                </button>
+            {/if}
+        </div>
+    {/if}
+
+    {#if sftpUnavailable && !sftpNoticeDismissed && everConnected && !closed}
+        <div class="banner subtle" role="status">
+            <span>{sftpUnavailable}</span>
+            <button
+                type="button"
+                class="banner-x"
+                aria-label="Dismiss"
+                onclick={() => (sftpNoticeDismissed = true)}
+            >
+                <X size={14} />
+            </button>
+        </div>
+    {/if}
+
+    <div class="body layout-{layout}">
+        <section
+            class="term-pane"
+            aria-label="Terminal"
+            style:background-color={THEME.background}
+            ondragover={onTermDragOver}
+            ondragleave={onTermDragLeave}
+            ondrop={onTermDrop}
+        >
+            {#if channelOrder.length > 1 || connected}
+                <div class="channel-bar">
+                    {#each channelOrder as id (id)}
+                        {@const ch = channels.get(id)}
+                        {#if ch}
+                            <div
+                                class="channel"
+                                class:active={id === activeChannelId}
+                                class:ended={ch.closed}
+                            >
+                                <button
+                                    type="button"
+                                    class="channel-label"
+                                    onclick={() => switchToChannel(id)}
+                                    title={ch.terminalTitle ?? ch.label}
+                                >
+                                    <Terminal size={13} />
+                                    <span>{ch.terminalTitle ?? ch.label}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    class="channel-close"
+                                    aria-label="Close {ch.label}"
+                                    onclick={() => closeTab(id)}
+                                >
+                                    <X size={12} />
+                                </button>
+                            </div>
+                        {/if}
+                    {/each}
+                    {#if connected}
+                        <button
+                            type="button"
+                            class="channel-add"
+                            aria-label="New shell"
+                            title="New shell"
+                            onclick={requestNewChannel}
+                        >
+                            <Plus size={14} />
+                        </button>
+                    {/if}
+                </div>
+            {/if}
+
+            <div class="terminal-area" use:observeResize>
+                {#each channelOrder as id (id)}
+                    {#if channels.has(id)}
+                        <SshTerminalTab
+                            bind:this={tabs[id]}
+                            active={id === activeChannelId}
+                            {fontSize}
+                            readOnly={!connected}
+                            onInput={data =>
+                                send({
+                                    type: 'input',
+                                    channel_id: id,
+                                    data: bytesToBase64(data),
+                                })}
+                            onResize={(cols, rows) =>
+                                send({
+                                    type: 'resize',
+                                    channel_id: id,
+                                    cols,
+                                    rows,
+                                })}
+                            onTitleChange={title =>
+                                updateChannel(id, { terminalTitle: title })}
+                            onCwdChange={cwd => {
+                                if (channels.get(id)?.cwd !== cwd) {
+                                    updateChannel(id, { cwd })
+                                }
+                            }}
+                        />
+                    {/if}
+                {/each}
+            </div>
+
+            {#if termDrag && dropDir}
+                <div class="term-drop">
+                    <div>
+                        <Upload size={26} />
+                        <span
+                            >Drop to upload to
+                            <span class="mono"
+                                >{shortPath(dropDir, filesHome)}</span
+                            ></span
+                        >
+                    </div>
+                </div>
+            {/if}
+        </section>
+
+        {#if filesMounted && sftp}
+            <aside
+                class="files-pane"
+                class:open={filesVisible}
+                inert={!filesVisible}
+                aria-label="Files"
+            >
+                <FilesPanel
+                    client={sftp}
+                    transfers={getTransfers(sftp)}
+                    {terminalCwd}
+                    closable={layout === 'drawer'}
+                    onClose={() => (filesOpen = false)}
+                    onUnavailable={message => {
+                        sftpUnavailable = message
+                        showToast(message)
+                    }}
+                    onSettled={() => (sftpProbed = true)}
+                    bind:path={filesPath}
+                    bind:home={filesHome}
+                />
+            </aside>
+        {/if}
     </div>
 </div>
+
+<Toaster />
 
 {#if sessionInfo}
     <Modal
@@ -492,7 +830,9 @@
                 the SSH server at {pendingHostKey.host}:{pendingHostKey.port}.
                 Trust this key?
             </div>
-            <code>{pendingHostKey.key_type} {pendingHostKey.key_base64}</code>
+            <code class="host-key"
+                >{pendingHostKey.key_type} {pendingHostKey.key_base64}</code
+            >
         </ModalBody>
         <ModalFooter>
             <Button
@@ -526,34 +866,434 @@
         overflow: hidden;
     }
 
-    .ssh-web-client {
+    .wsh {
+        display: flex;
+        flex-direction: column;
         height: 100vh;
+        height: 100dvh;
+        background: var(--wg-term-bg);
+        font-family: var(--wg-sans);
     }
 
-    .toolbar {
-        flex-shrink: 0;
-        margin: 10px;
-        background: black;
-        border-radius: 10px;
+    // Terminal chrome stays dark in both themes
+    .bar {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 56px;
+        padding: 0 12px;
+        padding-top: env(safe-area-inset-top, 0px);
+        box-sizing: content-box;
+        background: var(--wg-term-bar);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+        color: #e9eaeb;
     }
 
-    .tab-bar {
+    .bar-icon,
+    :global(.wsh-bar-icon.btn) {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 38px;
+        height: 38px;
+        padding: 0;
+        border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: transparent;
+        color: #9a9fa6;
+        cursor: pointer;
+
+        &:hover {
+            color: #e9eaeb;
+            background: rgba(255, 255, 255, 0.06);
+        }
+    }
+
+    .bar-icon.ghost {
+        border-color: transparent;
+    }
+
+    .target {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .target-name {
+        font: 600 14px var(--wg-mono);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .rec,
+    .status {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font: 500 11px var(--wg-mono);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .rec {
+        color: oklch(0.7 0.17 25);
+
+        .dot {
+            flex: none;
+            width: 6px;
+            height: 6px;
+            border-radius: 99px;
+            background: currentColor;
+            animation: wsh-pulse 1.4s infinite;
+        }
+    }
+
+    .status {
+        color: #9a9fa6;
+
+        &.warn {
+            color: oklch(0.8 0.13 80);
+        }
+    }
+
+    @keyframes wsh-pulse {
+        0%,
+        100% {
+            opacity: 1;
+        }
+        50% {
+            opacity: 0.35;
+        }
+    }
+
+    .bar-btn {
+        display: inline-flex;
+        align-items: center;
+        flex: none;
+        gap: 6px;
+        height: 38px;
+        padding: 0 12px;
+        border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: transparent;
+        color: #e9eaeb;
+        font: 500 13px var(--wg-sans);
+        cursor: pointer;
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.06);
+        }
+
+        &.active {
+            border-color: var(--wg-term-accent);
+            background: rgba(127, 209, 185, 0.12);
+            color: var(--wg-term-accent);
+        }
+    }
+
+    .disconnect {
+        display: inline-flex;
+        align-items: center;
+        flex: none;
+        gap: 6px;
+        height: 38px;
+        padding: 0 12px;
+        border-radius: 9px;
+        border: 0;
+        background: oklch(0.28 0.06 25);
+        color: oklch(0.75 0.16 25);
+        font: 500 13px var(--wg-sans);
+        cursor: pointer;
+
+        &:hover {
+            background: oklch(0.32 0.08 25);
+        }
+    }
+
+    @media (max-width: 779px) {
+        .disconnect .label {
+            display: none;
+        }
+    }
+
+    .mode-tabs {
+        flex: none;
+        display: flex;
+        gap: 4px;
+        padding: 6px 10px;
+        background: var(--wg-term-bar);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+
+        button {
+            flex: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            height: 34px;
+            border-radius: 8px;
+            border: 0;
+            background: transparent;
+            color: #9a9fa6;
+            font: 500 13px var(--wg-sans);
+            cursor: pointer;
+
+            &.active {
+                background: rgba(255, 255, 255, 0.08);
+                color: #e9eaeb;
+            }
+        }
+
+        .badge-count {
+            font: 600 10px var(--wg-mono);
+            padding: 1px 6px;
+            border-radius: 99px;
+            background: var(--wg-term-accent);
+            color: #06201b;
+        }
+    }
+
+    .banner {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 14px;
+        background: oklch(0.3 0.05 80);
+        color: oklch(0.88 0.1 80);
+        font-size: 13px;
+
+        span {
+            flex: 1;
+            min-width: 0;
+        }
+
+        &.closed {
+            background: oklch(0.28 0.06 25);
+            color: oklch(0.85 0.1 25);
+        }
+
+        &.subtle {
+            background: #1c1f23;
+            color: #9a9fa6;
+        }
+    }
+
+    .banner-btn {
+        flex: none;
+        height: 28px;
+        padding: 0 10px;
+        border-radius: 7px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        background: transparent;
+        color: inherit;
+        font: 500 12px var(--wg-sans);
+        cursor: pointer;
+    }
+
+    .banner-x {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 26px;
+        height: 26px;
+        border-radius: 6px;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+    }
+
+    .body {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        position: relative;
+    }
+
+    .term-pane {
+        position: relative;
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .channel-bar {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 6px 8px 0;
         overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .channel {
+        display: flex;
+        align-items: center;
+        flex: none;
+        max-width: 220px;
+        height: 28px;
+        border-radius: 7px;
+        color: #7d837c;
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.04);
+        }
+
+        &.active {
+            background: rgba(255, 255, 255, 0.08);
+            color: var(--wg-term-fg);
+        }
+
+        &.ended .channel-label span {
+            text-decoration: line-through;
+            opacity: 0.7;
+        }
+    }
+
+    .channel-label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        height: 100%;
+        padding: 0 4px 0 10px;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font: 500 12px var(--wg-mono);
+        cursor: pointer;
+
+        span {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+    }
+
+    .channel-close,
+    .channel-add {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 22px;
+        height: 22px;
+        margin-right: 3px;
+        border-radius: 5px;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.1);
+            color: #e9eaeb;
+        }
+    }
+
+    .channel-add {
+        width: 28px;
+        height: 28px;
+        color: #7d837c;
     }
 
     .terminal-area {
+        position: relative;
+        flex: 1;
+        min-height: 0;
         overflow: hidden;
     }
 
-    .tab {
-        padding: 0;
+    .term-drop {
+        position: absolute;
+        inset: 10px;
+        z-index: 3;
+        display: grid;
+        place-items: center;
+        padding: 20px;
+        border: 2px dashed var(--wg-term-accent);
+        border-radius: 12px;
+        background: rgba(12, 14, 15, 0.85);
+        color: #eef0ec;
+        font: 500 15px var(--wg-sans);
+        text-align: center;
+        pointer-events: none;
 
-        .label {
-            margin: 0.25rem 0 0.25rem 1rem;
+        > div {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 10px;
+
+            :global(svg) {
+                color: var(--wg-term-accent);
+            }
         }
 
-        .close-button {
-            margin-left: 0.5rem;
+        .mono {
+            font-family: var(--wg-mono);
+        }
+    }
+
+    .files-pane {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        background: var(--wg-surface);
+        color: var(--wg-text);
+    }
+
+    .layout-split .files-pane {
+        flex: none;
+        width: 0;
+        overflow: hidden;
+        border-left: 0 solid var(--wg-line);
+        transition: width 0.2s ease;
+
+        &.open {
+            width: 380px;
+            border-left-width: 1px;
+        }
+    }
+
+    .layout-drawer .files-pane {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        bottom: 12px;
+        z-index: 5;
+        width: 460px;
+        max-width: calc(100% - 24px);
+        overflow: hidden;
+        border-radius: 14px;
+        border: 1px solid var(--wg-line-strong);
+        box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.55);
+        transform: translateX(calc(100% + 24px));
+        visibility: hidden;
+        transition:
+            transform 0.25s ease,
+            visibility 0s linear 0.25s;
+
+        &.open {
+            transform: none;
+            visibility: visible;
+            transition: transform 0.25s ease;
+        }
+    }
+
+    // Files cover the terminal instead of hiding it, so xterm keeps its size
+    .layout-tab .files-pane {
+        position: absolute;
+        inset: 0;
+        z-index: 5;
+        display: none;
+
+        &.open {
+            display: flex;
         }
     }
 
@@ -567,4 +1307,7 @@
         }
     }
 
+    .host-key {
+        word-break: break-all;
+    }
 </style>
