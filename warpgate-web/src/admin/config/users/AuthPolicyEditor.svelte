@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { faWarning } from '@fortawesome/free-solid-svg-icons'
+    import { TriangleAlert } from '@lucide/svelte'
     import { Input, Tooltip } from '@sveltestrap/sveltestrap'
     import {
         CredentialKind,
@@ -12,7 +12,8 @@
         type ProtocolID,
     } from 'common/protocols'
     import { SvelteSet } from 'svelte/reactivity'
-    import Fa from 'svelte-fa'
+    import ChipGroup from '../ui/ChipGroup.svelte'
+    import ToggleChip from '../ui/ToggleChip.svelte'
     import type { ExistingCredential } from './CredentialEditor.svelte'
 
     interface PolicyProtocol {
@@ -216,28 +217,28 @@
 {#if globalParameters && globalParameters.mfaEnforcement !== 'Off'}
     {#if globalParameters.mfaPolicyExemptSsoUsers &&
         existingCredentials?.some(x => x.kind === CredentialKind.Sso)}
-        <InfoBox>
+        <InfoBox class="">
             MFA enforcement is on, but is set to exempt this user from MFA
             requirements because they have an SSO credential.
         </InfoBox>
     {:else}
-        <InfoBox>
+        <InfoBox class="">
             MFA enforcement is on: an OTP or an in-browser approval will be
             required in addition to this policy
         </InfoBox>
     {/if}
 {/if}
 
-<div class="list-group list-group-flush mb-3">
+<div class="protocols">
     {#each protocols as protocol (protocol.id)}
         {@const tips = activeTipsFor(protocol)}
-        <div class="list-group-item">
-            <div class="d-flex align-items-center">
-                <strong>{protocol.name}</strong>
+        <div class="protocol">
+            <div class="protocol-head">
+                <span class="protocol-name">{protocol.name}</span>
                 {#if possibleCredentials(protocol.id).size > 0 ||
                     value[protocol.id]?.length}
                     <Input
-                        type="checkbox"
+                        type="switch"
                         id={`policy-editor-${protocol.id}`}
                         class="mb-0 ms-auto"
                         label="Any credential"
@@ -245,13 +246,13 @@
                         on:change={() => toggleAny(protocol)}
                     />
                 {:else}
-                    <span class="text-muted ms-auto">
+                    <span class="unavailable">
                         No authentication methods available
                     </span>
                 {/if}
             </div>
             {#if value[protocol.id]}
-                <div class="d-flex flex-wrap gap-3 mt-2 mb-2">
+                <ChipGroup>
                     {#each shownKinds(protocol) as { kind, label } (kind)}
                         {@const enabled =
                             value[protocol.id]?.includes(kind) ?? false}
@@ -267,66 +268,110 @@
                         {@const unsupported =
                             (enabled || enforced) &&
                             !possibleCredentials(protocol.id).has(kind)}
-                        <div
-                            class="d-flex align-items-center gap-2"
+                        <span
+                            class="chip-wrap"
                             id={`policy-editor-${protocol.id}${kind}-wrap`}
                         >
-                            <Input
-                                id={`policy-editor-${protocol.id}${kind}`}
-                                class="mb-0"
-                                type="checkbox"
-                                {label}
-                                checked={enabled || mandatory || enforced}
+                            <ToggleChip
+                                active={enabled || mandatory || enforced}
                                 disabled={mandatory || enforced}
-                                on:change={() => toggle(protocol.id, kind)}
-                            />
-                            {#if missingCredential || unsupported}
-                                <Fa icon={faWarning} class="text-warning" />
-                            {/if}
-                            {#if mandatory ||
-                                enforced ||
-                                missingCredential ||
-                                unsupported}
-                                <Tooltip
-                                    target={`policy-editor-${protocol.id}${kind}-wrap`}
-                                    animation
-                                    delay="250"
-                                >
-                                    {#if mandatory}
-                                        <div>
-                                            This protocol always requires a
-                                            password.
-                                        </div>
-                                    {/if}
-                                    {#if enforced}
-                                        <div>
-                                            Required by global MFA enforcement.
-                                        </div>
-                                    {/if}
-                                    {#if missingCredential}
-                                        <div>
-                                            The user has no credential of this
-                                            kind yet.
-                                        </div>
-                                    {/if}
-                                    {#if unsupported}
-                                        <div>
-                                            Not supported by this protocol.
-                                        </div>
-                                    {/if}
-                                </Tooltip>
-                            {/if}
-                        </div>
+                                onclick={() => toggle(protocol.id, kind)}
+                            >
+                                {label}
+                                {#if missingCredential || unsupported}
+                                    <span class="warn"
+                                        ><TriangleAlert size={13} /></span
+                                    >
+                                {/if}
+                            </ToggleChip>
+                        </span>
+                        {#if mandatory ||
+                            enforced ||
+                            missingCredential ||
+                            unsupported}
+                            <Tooltip
+                                target={`policy-editor-${protocol.id}${kind}-wrap`}
+                                animation
+                                delay="250"
+                            >
+                                {#if mandatory}
+                                    <div>
+                                        This protocol always requires a
+                                        password.
+                                    </div>
+                                {/if}
+                                {#if enforced}
+                                    <div>
+                                        Required by global MFA enforcement.
+                                    </div>
+                                {/if}
+                                {#if missingCredential}
+                                    <div>
+                                        The user has no credential of this kind
+                                        yet.
+                                    </div>
+                                {/if}
+                                {#if unsupported}
+                                    <div>Not supported by this protocol.</div>
+                                {/if}
+                            </Tooltip>
+                        {/if}
                     {/each}
-                </div>
+                </ChipGroup>
             {/if}
-            {#if tips.length}
-                <div class="mt-3 mb-2">
-                    {#each tips as tip (tip)}
-                        <InfoBox class="mt-2">{tip}</InfoBox>
-                    {/each}
-                </div>
-            {/if}
+            {#each tips as tip (tip)}
+                <InfoBox class="">{tip}</InfoBox>
+            {/each}
         </div>
     {/each}
 </div>
+
+<style lang="scss">
+    .protocols {
+        border: 1px solid var(--wg-line);
+        border-radius: 12px;
+        overflow: hidden;
+    }
+
+    .protocol {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--wg-line);
+
+        &:last-child {
+            border-bottom: 0;
+        }
+    }
+
+    .protocol-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 12px;
+        min-height: 24px;
+    }
+
+    .protocol-name {
+        font: 600 13px var(--wg-mono);
+    }
+
+    .unavailable {
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--wg-muted);
+    }
+
+    .chip-wrap {
+        display: inline-flex;
+        max-width: 100%;
+    }
+
+    .warn {
+        display: inline-flex;
+        vertical-align: -2px;
+        margin-left: 4px;
+        color: var(--wg-warn);
+    }
+</style>

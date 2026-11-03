@@ -7,9 +7,11 @@
         Modal,
         ModalBody,
         ModalFooter,
+        ModalHeader,
     } from '@sveltestrap/sveltestrap'
 
     import { SSHClientKeyKind } from 'admin/lib/api'
+    import Segmented from './ui/Segmented.svelte'
 
     interface Props {
         isOpen: boolean
@@ -39,12 +41,14 @@
 <Modal
     toggle={_cancel}
     {isOpen}
+    class="wg-config"
     on:open={() => {
         label = ''
         kind = SSHClientKeyKind.Ed25519
         field?.focus()
     }}
 >
+    <ModalHeader toggle={_cancel}>Generate an SSH key</ModalHeader>
     <Form
         {validated}
         on:submit={e => {
@@ -58,29 +62,46 @@
                     bind:inner={field}
                     type="text"
                     required
+                    placeholder="e.g. default"
                     bind:value={label}
                 />
             </FormGroup>
-            <FormGroup floating label="Type">
-                <Input type="select" bind:value={kind}>
-                    <option value={SSHClientKeyKind.Ed25519}>Ed25519</option>
-                    <option value={SSHClientKeyKind.Rsa}>RSA</option>
-                </Input>
-            </FormGroup>
+            <div class="field">
+                <span class="field-label">Type</span>
+                <Segmented
+                    ariaLabel="Key type"
+                    bind:value={kind}
+                    options={[
+                        { value: SSHClientKeyKind.Ed25519, label: 'Ed25519' },
+                        { value: SSHClientKeyKind.Rsa, label: 'RSA' },
+                    ]}
+                />
+            </div>
         </ModalBody>
         <ModalFooter>
+            <Button class="modal-button" color="secondary" on:click={_cancel}>
+                Cancel
+            </Button>
             <Button
                 type="submit"
                 color="primary"
                 class="modal-button"
                 on:click={() => (validated = true)}
             >
-                Save
-            </Button>
-
-            <Button class="modal-button" color="secondary" on:click={_cancel}>
-                Cancel
+                Generate
             </Button>
         </ModalFooter>
     </Form>
 </Modal>
+
+<style>
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .field-label {
+        font: 500 13px var(--wg-sans);
+    }
+</style>

@@ -63,40 +63,36 @@
     }
 </script>
 
-<Modal {isOpen} size="lg">
+<Modal class="wg-config" {isOpen} size="lg">
     <ModalHeader>Installation counter</ModalHeader>
     <ModalBody>
-        <p>
-            Warpgate can send a heartbeat request so that the project can count
-            active installations and their sizes. It's off unless you enable it.
-        </p>
+        <div class="intro">
+            <p>
+                Warpgate can send a heartbeat request so that the project can
+                count active installations and their sizes. It's off unless you
+                enable it.
+            </p>
+            <p>
+                Below, you can see the exact payload that would get sent -
+                nothing more.
+            </p>
+        </div>
 
-        <p>
-            Below, you can see the exact payload that would get sent - nothing
-            more.
-        </p>
-
-        <div class="row mt-4">
-            {#if choice !== 'off'}
-                <div class="col mb-3">
-                    <AnalyticsPreview normal={choice === 'normal'} />
-                </div>
-            {/if}
-
-            <div class="col">
-                <label class="choice">
+        <div class="layout">
+            <div class="choices">
+                <label class="choice" class:active={choice === 'normal'}>
                     <input type="radio" bind:group={choice} value="normal">
                     <div>Version + approximate stats</div>
                 </label>
-                <label class="choice">
+                <label class="choice" class:active={choice === 'reduced'}>
                     <input type="radio" bind:group={choice} value="reduced">
                     <div>Version only</div>
                 </label>
-                <label class="choice">
+                <label class="choice" class:active={choice === 'off'}>
                     <input type="radio" bind:group={choice} value="off">
                     <div>Nothing at all</div>
                 </label>
-                <HelpText class="mt-3">
+                <HelpText class="mt-2">
                     You can change this later under <em>Global Parameters</em>.
                 </HelpText>
                 {#if choice !== 'off'}
@@ -114,12 +110,19 @@
                     </HelpText>
                 {/if}
             </div>
+
+            {#if choice !== 'off'}
+                <div class="preview">
+                    <AnalyticsPreview normal={choice === 'normal'} />
+                </div>
+            {/if}
         </div>
     </ModalBody>
     <ModalFooter>
         <AsyncButton
             type="button"
-            class="modal-button btn btn-success"
+            color="primary"
+            class="modal-button"
             click={save}
         >
             Save selection
@@ -128,10 +131,49 @@
 </Modal>
 
 <style lang="scss">
+    .intro p {
+        margin: 0 0 8px;
+        font-size: 14px;
+        line-height: 1.5;
+    }
+
+    .layout {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 20px;
+        margin-top: 16px;
+    }
+
+    .choices {
+        flex: 1 1 240px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+    }
+
+    .preview {
+        flex: 1 1 280px;
+        min-width: 0;
+    }
+
     .choice {
         display: flex;
         align-items: center;
-        gap: 0.5rem;
-        margin-bottom: 0.5rem;
+        gap: 10px;
+        padding: 10px 12px;
+        border: 1px solid var(--wg-line-strong);
+        border-radius: var(--wg-radius);
+        font: 500 14px var(--wg-sans);
+        cursor: pointer;
+
+        input {
+            accent-color: var(--wg-accent);
+        }
+
+        &.active {
+            border-color: var(--wg-accent);
+            background: var(--wg-accent-soft);
+        }
     }
 </style>

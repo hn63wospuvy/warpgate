@@ -1,7 +1,5 @@
 <script lang="ts">
-    import { faPlus, faTimes } from '@fortawesome/free-solid-svg-icons'
-    import { FormGroup } from '@sveltestrap/sveltestrap'
-    import Fa from 'svelte-fa'
+    import { Plus, X } from '@lucide/svelte'
 
     type Headers = Record<string, string>
 
@@ -73,7 +71,7 @@
     })
 </script>
 
-<small class="form-text text-muted d-block mt-2 mb-3">
+<div class="hint">
     Headers are added to all requests forwarded to the target.
     <a
         href="https://warpgate.null.page/targets/http/#built-in-headers"
@@ -83,42 +81,78 @@
         Some headers
     </a>
     are automatically set by Warpgate.
-</small>
+</div>
 
-<FormGroup>
+<div class="headers">
     {#each headerRows as header (header.id)}
-        <div class="d-flex gap-3 mb-2">
+        <div class="header-row">
             <input
-                class="form-control flex-grow-1"
+                class="form-control mono"
                 type="text"
                 placeholder="Header name"
+                aria-label="Header name"
                 bind:value={header.name}
                 oninput={syncValueFromRows}
             >
             <input
-                class="form-control flex-grow-1"
+                class="form-control mono"
                 type="text"
                 placeholder="Header value"
+                aria-label="Header value"
                 bind:value={header.value}
                 oninput={syncValueFromRows}
             >
             <button
                 type="button"
-                class="btn btn-link px-0"
+                class="btn btn-ghost btn-icon"
                 onclick={() => removeHeaderRow(header.id)}
                 title="Remove"
+                aria-label="Remove header"
             >
-                <Fa icon={faTimes} />
+                <X size={16} />
             </button>
         </div>
     {/each}
 
     <button
         type="button"
-        class="btn btn-secondary btn-sm d-flex align-items-center gap-2"
+        class="btn btn-secondary btn-sm add"
         onclick={addHeaderRow}
     >
-        <Fa icon={faPlus} />
+        <Plus size={14} />
         Add custom header
     </button>
-</FormGroup>
+</div>
+
+<style lang="scss">
+    .hint {
+        font-size: 14px;
+        color: var(--wg-muted);
+    }
+
+    .headers {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .header-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+
+        input {
+            flex: 1 1 160px;
+            min-width: 0;
+        }
+
+        .btn {
+            flex: none;
+        }
+    }
+
+    .add {
+        align-self: flex-start;
+    }
+</style>

@@ -1,11 +1,13 @@
 <script lang="ts">
-    import { Alert, FormGroup } from '@sveltestrap/sveltestrap'
+    import { Alert } from '@sveltestrap/sveltestrap'
     import { api, type ParameterValues } from 'admin/lib/api'
     import PermissionGate from 'admin/lib/PermissionGate.svelte'
+    import Section from 'admin/lib/Section.svelte'
     import AsyncButton from 'common/AsyncButton.svelte'
     import { stringifyError } from 'common/errors'
     import Loadable from 'common/Loadable.svelte'
     import StickyActionBar from 'common/StickyActionBar.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import { reloadServerInfo } from 'gateway/lib/store'
     import AuthPolicyEditor from './users/AuthPolicyEditor.svelte'
 
@@ -50,10 +52,11 @@
     }
 </script>
 
-<div class="container-max-md">
-    <div class="page-summary-bar">
-        <h1>policies</h1>
-    </div>
+<div class="policies-page">
+    <PageHeader
+        title="Policies"
+        subtitle="Which credentials new users must present for each protocol."
+    />
 
     <PermissionGate
         perm="configEdit"
@@ -82,25 +85,25 @@
                             save()
                         }}
                     >
-                        <FormGroup>
-                            <!-- svelte-ignore a11y_label_has_associated_control -->
-                            <label class="mb-2">
-                                Default auth policy for new users
-                            </label>
+                        <Section
+                            id="default-auth-policy"
+                            title="Default auth policy for new users"
+                            description="Applied to users created from now on. Existing users keep their own policy."
+                        >
                             <AuthPolicyEditor
                                 bind:value={parameters.defaultCredentialPolicy}
                                 globalParameters={parameters}
                             />
-                        </FormGroup>
+                        </Section>
 
                         <StickyActionBar>
                             <AsyncButton
                                 type="button"
-                                class="btn btn-primary"
+                                color="primary"
                                 disabled={!formValid}
                                 click={save}
                             >
-                                Save
+                                Save changes
                             </AsyncButton>
                         </StickyActionBar>
                     </form>
@@ -109,3 +112,11 @@
         </Loadable>
     </PermissionGate>
 </div>
+
+<style>
+    .policies-page {
+        width: 100%;
+        max-width: 780px;
+        min-width: 0;
+    }
+</style>

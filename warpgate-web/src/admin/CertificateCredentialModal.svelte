@@ -1,20 +1,18 @@
 <script lang="ts">
-    import { faCheck, faInfoCircle } from '@fortawesome/free-solid-svg-icons'
+    import { CircleCheck, Download, Info, TriangleAlert } from '@lucide/svelte'
     import {
-        Alert,
         Button,
-        FormGroup,
         Input,
         Modal,
         ModalBody,
         ModalFooter,
+        ModalHeader,
     } from '@sveltestrap/sveltestrap'
     import type { IssuedCertificateCredential } from 'admin/lib/api'
     import AsyncButton from 'common/AsyncButton.svelte'
     import CopyButton from 'common/CopyButton.svelte'
     import { downloadBlob } from 'common/helpers'
     import { saveCertificateKey } from 'gateway/lib/certificateStore'
-    import Fa from 'svelte-fa'
 
     interface Props {
         isOpen: boolean
@@ -158,33 +156,48 @@
     }
 </script>
 
-<Modal {isOpen} toggle={close}>
+<Modal class="wg-config" {isOpen} toggle={close}>
+    <ModalHeader toggle={close}>
+        {generatedCertificatePem
+            ? 'Certificate issued'
+            : 'Issue a client certificate'}
+    </ModalHeader>
     <ModalBody>
         {#if generatedCertificatePem}
-            <div class="text-center mb-3">
-                <Fa icon={faCheck} class="m-auto" size="lg" />
-                <p>Certificate has been issued</p>
+            <div class="issued">
+                <span class="issued-icon"><CircleCheck size={22} /></span>
+                <div>Certificate has been issued.</div>
             </div>
-            <Alert color="warning" fade={false} class="mb-3">
-                You must download the private key and the certificate now - you
-                won't be able to access them later.
-            </Alert>
+            <div class="warning">
+                <TriangleAlert size={16} />
+                <div>
+                    Download the private key and the certificate now. You won't
+                    be able to access them later.
+                </div>
+            </div>
         {:else}
-            <FormGroup floating label="Certificate label">
-                <Input bind:value={label} disabled={saving} />
-            </FormGroup>
+            <div class="fields">
+                <div class="field">
+                    <label class="form-label" for="cert-label-input">
+                        Certificate label
+                    </label>
+                    <Input
+                        id="cert-label-input"
+                        placeholder="e.g. laptop kubectl"
+                        bind:value={label}
+                        disabled={saving}
+                    />
+                </div>
 
-            <div class="text-muted d-flex align-items-center">
-                <Fa icon={faInfoCircle} class="me-3" />
-                <small>
-                    A private key will be generated locally in your browser.
-                    <br>
-                    You'll need to save it after the certificate is issued.
-                </small>
-            </div>
+                <div class="hint">
+                    <Info size={16} />
+                    <div>
+                        A private key will be generated locally in your browser.
+                        You'll need to save it after the certificate is issued.
+                    </div>
+                </div>
 
-            <div class="mt-4">
-                <div class="form-check form-switch">
+                <div class="form-check form-switch m-0">
                     <input
                         class="form-check-input"
                         type="checkbox"
@@ -201,6 +214,14 @@
     </ModalBody>
     <ModalFooter>
         {#if !generatedCertificatePem}
+            <Button
+                type="button"
+                color="secondary"
+                on:click={close}
+                class="modal-button"
+            >
+                Cancel
+            </Button>
             <AsyncButton
                 color="primary"
                 class="modal-button"
@@ -209,34 +230,121 @@
             >
                 Issue certificate
             </AsyncButton>
+            {#if privateKeyPem}
+                <Button
+                    type="button"
+                    color="secondary"
+                    class="modal-button"
+                    on:click={downloadPrivateKey}
+                >
+                    <Download size={15} />
+                    Save private key
+                </Button>
+            {/if}
         {:else}
-            <Button
-                color="primary"
-                class="d-block w-100"
-                on:click={downloadCertificate}
-            >
-                Save certificate
-            </Button>
+            <div class="result-actions">
+                <Button
+                    type="button"
+                    color="primary"
+                    on:click={downloadCertificate}
+                >
+                    <Download size={15} />
+                    Save certificate
+                </Button>
+                {#if privateKeyPem}
+                    <Button
+                        type="button"
+                        color="primary"
+                        on:click={downloadPrivateKey}
+                    >
+                        <Download size={15} />
+                        Save private key
+                    </Button>
+                {/if}
+                {#if generatedKubeConfig}
+                    <CopyButton
+                        color="secondary"
+                        class="d-flex align-items-center justify-content-center"
+                        text={generatedKubeConfig}
+                        label="Copy both as kubeconfig"
+                    />
+                {/if}
+                <Button type="button" color="secondary" on:click={close}>
+                    Done
+                </Button>
+            </div>
         {/if}
-        {#if privateKeyPem}
-            <Button
-                color="primary"
-                class="d-block w-100"
-                on:click={downloadPrivateKey}
-            >
-                Save private key
-            </Button>
-        {/if}
-        {#if generatedKubeConfig}
-            <CopyButton
-                color="secondary"
-                class="d-flex align-items-center justify-content-center w-100"
-                text={generatedKubeConfig}
-                label="Copy both as kubeconfig"
-            />
-        {/if}
-        <Button color="secondary" on:click={close} class="modal-button">
-            Close
-        </Button>
     </ModalFooter>
 </Modal>
+
+<style lang="scss">
+    .fields {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+
+        :global(.form-label) {
+            margin: 0;
+        }
+    }
+
+    .hint,
+    .warning {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 10px 12px;
+        border-radius: var(--wg-radius);
+        font-size: 13px;
+        line-height: 1.45;
+
+        :global(svg) {
+            flex: none;
+            margin-top: 1px;
+        }
+    }
+
+    .hint {
+        background: var(--wg-surface2);
+
+        :global(svg) {
+            color: var(--wg-muted);
+        }
+    }
+
+    .warning {
+        background: var(--wg-warn-soft);
+        color: var(--wg-text);
+
+        :global(svg) {
+            color: var(--wg-warn);
+        }
+    }
+
+    .issued {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 14px;
+        font: 500 15px var(--wg-sans);
+    }
+
+    .issued-icon {
+        display: grid;
+        place-items: center;
+        color: var(--wg-ok);
+    }
+
+    .result-actions {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        width: 100%;
+    }
+</style>

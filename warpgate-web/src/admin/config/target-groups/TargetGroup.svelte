@@ -1,11 +1,6 @@
 <script lang="ts">
-    import {
-        Alert,
-        Button,
-        FormGroup,
-        Input,
-        Label,
-    } from '@sveltestrap/sveltestrap'
+    import { ArrowLeft } from '@lucide/svelte'
+    import { Alert, Button } from '@sveltestrap/sveltestrap'
     import {
         api,
         type BootstrapThemeColor,
@@ -14,10 +9,11 @@
     import { adminPermissions } from 'admin/lib/store'
     import AsyncButton from 'common/AsyncButton.svelte'
     import { stringifyError } from 'common/errors'
-    import GroupColorIcon from 'common/GroupColorIcon.svelte'
     import Loadable from 'common/Loadable.svelte'
-    import { replace } from 'svelte-spa-router'
-    import { VALID_CHOICES } from './common'
+    import StickyActionBar from 'common/StickyActionBar.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
+    import { link, replace } from 'svelte-spa-router'
+    import GroupFields from './GroupFields.svelte'
 
     interface Props {
         params: { id: string }
@@ -89,18 +85,20 @@
     }
 </script>
 
-{#if error}
-    <Alert color="danger">{error}</Alert>
-{/if}
-<Loadable promise={initPromise}>
-    {#if group}
-        <div class="container-max-md">
-            <div class="page-summary-bar">
-                <div>
-                    <h1>{group.name}</h1>
-                    <div class="text-muted">Target group</div>
-                </div>
-            </div>
+<div class="group-page">
+    {#if error}
+        <Alert color="danger">{error}</Alert>
+    {/if}
+    <Loadable promise={initPromise}>
+        {#if group}
+            <PageHeader title={group.name} subtitle="Target group">
+                {#snippet back()}
+                    <a href="/config/target-groups" use:link>
+                        <ArrowLeft size={16} />
+                        Target groups
+                    </a>
+                {/snippet}
+            </PageHeader>
 
             <form
                 onsubmit={e => {
@@ -108,59 +106,23 @@
                     update()
                 }}
             >
-                <FormGroup>
-                    <Label for="name">Name</Label>
-                    <Input
-                        id="name"
-                        bind:value={name}
-                        required
-                        disabled={saving}
-                    />
-                </FormGroup>
+                <GroupFields
+                    bind:name
+                    bind:description
+                    bind:color
+                    disabled={saving}
+                />
 
-                <FormGroup>
-                    <Label for="description">Description</Label>
-                    <Input
-                        id="description"
-                        type="textarea"
-                        bind:value={description}
-                        disabled={saving}
-                    />
-                </FormGroup>
-
-                <FormGroup>
-                    <Label for="color">Color</Label>
-                    <small class="form-text text-muted">
-                        Optional Bootstrap theme color for visual organization
-                    </small>
-                    <div class="color-picker">
-                        {#each VALID_CHOICES as value (value)}
-                            <button
-                                type="button"
-                                class="btn btn-secondary gap-2 d-flex align-items-center"
-                                class:active={color === value}
-                                disabled={saving}
-                                onclick={e => {
-                                    e.preventDefault()
-                                    color = value
-                                }}
-                                title={value || 'None'}
-                            >
-                                <GroupColorIcon color={value} />
-                                <span>{value || 'None'}</span>
-                            </button>
-                        {/each}
-                    </div>
-                </FormGroup>
-
-                <div class="d-flex gap-2 mt-5">
-                    <AsyncButton
-                        click={update}
-                        color="primary"
-                        disabled={!$adminPermissions.targetsEdit}
-                    >
-                        Update
-                    </AsyncButton>
+                <StickyActionBar>
+                    {#snippet start()}
+                        <a
+                            class="btn btn-secondary"
+                            href="/config/targets"
+                            use:link
+                        >
+                            All targets
+                        </a>
+                    {/snippet}
                     <Button
                         color="danger"
                         onclick={remove}
@@ -168,16 +130,22 @@
                     >
                         Remove
                     </Button>
-                </div>
+                    <AsyncButton
+                        click={update}
+                        color="primary"
+                        disabled={!$adminPermissions.targetsEdit}
+                    >
+                        Save changes
+                    </AsyncButton>
+                </StickyActionBar>
             </form>
-        </div>
-    {/if}
-</Loadable>
+        {/if}
+    </Loadable>
+</div>
 
-<style lang="scss">
-    .color-picker {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem;
+<style>
+    .group-page {
+        max-width: 780px;
+        min-width: 0;
     }
 </style>

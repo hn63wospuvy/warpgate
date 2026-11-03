@@ -7,10 +7,12 @@
         Modal,
         ModalBody,
         ModalFooter,
+        ModalHeader,
     } from '@sveltestrap/sveltestrap'
 
     import type { SSHClientKey } from 'admin/lib/api'
     import SecretRefInput from 'common/SecretRefInput.svelte'
+    import Segmented from './ui/Segmented.svelte'
 
     interface Props {
         isOpen: boolean
@@ -48,6 +50,7 @@
 <Modal
     toggle={_cancel}
     {isOpen}
+    class="wg-config"
     on:open={() => {
         label = instance?.label ?? ''
         secretKey = ''
@@ -56,6 +59,9 @@
         field?.focus()
     }}
 >
+    <ModalHeader toggle={_cancel}>
+        {instance ? 'Edit SSH key' : 'Import an SSH key'}
+    </ModalHeader>
     <Form
         {validated}
         on:submit={e => {
@@ -73,30 +79,30 @@
                 />
             </FormGroup>
             {#if !instance}
-                <FormGroup floating label="Add a key by">
-                    <Input
-                        type="select"
+                <div class="field mb-3">
+                    <span class="field-label">Add a key by</span>
+                    <Segmented
+                        ariaLabel="Key source"
                         value={keySource}
-                        onchange={e =>
-                            changeKeySource(
-                                (e.target as HTMLSelectElement).value,
-                            )}
-                    >
-                        <option value="paste">Pasting a private key</option>
-                        <option value="reference">
-                            Referencing a secret in Vault / OpenBao
-                        </option>
-                    </Input>
-                </FormGroup>
+                        onchange={changeKeySource}
+                        options={[
+                            { value: 'paste', label: 'Pasting a private key' },
+                            {
+                                value: 'reference',
+                                label: 'Vault / OpenBao reference',
+                            },
+                        ]}
+                    />
+                </div>
 
                 {#if keySource === 'paste'}
                     <FormGroup
                         floating
                         label="Private key (OpenSSH or PKCS#8 PEM, no passphrase)"
-                        spacing="0"
                     >
                         <Input
-                            style="font-family: monospace; height: 15rem"
+                            class="mono"
+                            style="height: 15rem"
                             type="textarea"
                             required
                             placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
@@ -104,7 +110,9 @@
                         />
                     </FormGroup>
                 {:else}
-                    <SecretRefInput bind:value={secretKey} />
+                    <div class="mb-3">
+                        <SecretRefInput bind:value={secretKey} />
+                    </div>
                 {/if}
             {/if}
             <Input
@@ -114,6 +122,9 @@
             />
         </ModalBody>
         <ModalFooter>
+            <Button class="modal-button" color="secondary" on:click={_cancel}>
+                Cancel
+            </Button>
             <Button
                 type="submit"
                 color="primary"
@@ -122,10 +133,18 @@
             >
                 Save
             </Button>
-
-            <Button class="modal-button" color="secondary" on:click={_cancel}>
-                Cancel
-            </Button>
         </ModalFooter>
     </Form>
 </Modal>
+
+<style>
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .field-label {
+        font: 500 13px var(--wg-sans);
+    }
+</style>

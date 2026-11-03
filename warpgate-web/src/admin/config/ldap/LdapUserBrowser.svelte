@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { faRefresh } from '@fortawesome/free-solid-svg-icons'
+    import { ArrowLeft, RefreshCw, Search, UserPlus } from '@lucide/svelte'
     import { Alert } from '@sveltestrap/sveltestrap'
     import {
         api,
@@ -7,9 +7,14 @@
         type LdapUserResponse,
     } from 'admin/lib/api'
     import AsyncButton from 'common/AsyncButton.svelte'
+    import EmptyState from 'common/EmptyState.svelte'
     import { stringifyError } from 'common/errors'
     import Loadable from 'common/Loadable.svelte'
-    import Fa from 'svelte-fa'
+    import PageHeader from 'common/ui/PageHeader.svelte'
+    import { link } from 'svelte-spa-router'
+    import Avatar from '../ui/Avatar.svelte'
+    import ListSurface from '../ui/ListSurface.svelte'
+    import StatusPill from '../ui/StatusPill.svelte'
 
     interface Props {
         params: { id: string }
@@ -75,91 +80,179 @@
     }
 </script>
 
-{#if error}
-    <Alert color="danger">{error}</Alert>
-{/if}
-{#if success}
-    <Alert color="success">{success}</Alert>
-{/if}
-
 <Loadable promise={load()}>
     {#if server}
-        <div class="container-max-md">
-            <div class="page-summary-bar">
-                <h1>{server.name}</h1>
-            </div>
+        <div class="ldap-users-page">
+            <PageHeader
+                title="Import users"
+                subtitle="Pick directory users to create as Warpgate users from {server.name}."
+            >
+                {#snippet back()}
+                    <a href="/config/ldap-servers/{server?.id}" use:link>
+                        <ArrowLeft size={16} />
+                        {server?.name}
+                    </a>
+                {/snippet}
+            </PageHeader>
+
+            {#if error}
+                <Alert color="danger">{error}</Alert>
+            {/if}
+            {#if success}
+                <Alert color="success">{success}</Alert>
+            {/if}
 
             {#if users.length === 0}
-                <div class="text-center my-5">
-                    <AsyncButton class="btn btn-primary" click={loadUsers}>
-                        Load Users from LDAP
+                <div class="empty">
+                    <EmptyState
+                        title="No users loaded"
+                        hint="Fetch the users matching this server's query filter"
+                    />
+                    <AsyncButton color="primary" click={loadUsers}>
+                        <RefreshCw size={16} />
+                        Load users from LDAP
                     </AsyncButton>
                 </div>
             {:else}
-                <div class="mb-3">
-                    <input
-                        type="text"
-                        class="form-control"
-                        placeholder="Search users..."
-                        bind:value={searchTerm}
-                    >
-                </div>
-
-                <div
-                    class="d-flex justify-content-between align-items-center mb-2"
-                >
-                    <span class="text-muted">
-                        {filteredUsers.length}
-                        users
-                        {searchTerm ? `(filtered from ${users.length})` : ''}
-                    </span>
-                    <div class="d-flex gap-2">
-                        <AsyncButton
-                            class="btn btn-sm btn-primary"
-                            click={batchImport}
-                            disabled={selectedUserDns.length === 0}
+                <div class="toolbar">
+                    <div class="search">
+                        <Search size={16} />
+                        <input
+                            type="text"
+                            class="form-control"
+                            placeholder="Search users..."
+                            bind:value={searchTerm}
                         >
-                            Import {selectedUserDns.length} selected
-                        </AsyncButton>
-                        <AsyncButton
-                            class="btn btn-sm btn-secondary"
-                            click={loadUsers}
-                        >
-                            <Fa icon={faRefresh} />
-                        </AsyncButton>
                     </div>
+                    <AsyncButton
+                        color="primary"
+                        click={batchImport}
+                        disabled={selectedUserDns.length === 0}
+                    >
+                        <UserPlus size={16} />
+                        Import {selectedUserDns.length} selected
+                    </AsyncButton>
+                    <AsyncButton class="btn-icon" click={loadUsers}>
+                        <RefreshCw size={16} />
+                    </AsyncButton>
                 </div>
 
-                <div class="list-group">
-                    {#each filteredUsers as user (user.dn)}
-                        <div
-                            class="list-group-item d-flex align-items-center gap-3"
-                        >
-                            <input
-                                type="checkbox"
-                                class="form-check-input"
-                                bind:group={selectedUserDns}
-                                value={user.dn}
-                                aria-label="Select user"
-                            >
-                            <div class="flex-grow-1">
-                                <div>
-                                    <h6 class="mb-1">
-                                        {user.username}
-                                        {#if user.displayName &&
-                                            user.displayName !== user.username}
-                                            <small class="text-muted ms-1"
-                                                >({user.displayName})</small
-                                            >
-                                        {/if}
-                                    </h6>
-                                </div>
-                                <small class="text-muted">DN: {user.dn}</small>
-                            </div>
-                        </div>
-                    {/each}
+                <div class="count">
+                    {filteredUsers.length}
+                    users
+                    {searchTerm ? `(filtered from ${users.length})` : ''}
                 </div>
+
+                <ListSurface>
+                    <div class="list-group">
+                        {#each filteredUsers as user (user.dn)}
+                            <label
+                                class="list-group-item list-group-item-action"
+                            >
+                                <input
+                                    type="checkbox"
+                                    class="form-check-input m-0"
+                                    bind:group={selectedUserDns}
+                                    value={user.dn}
+                                    aria-label="Select user"
+                                >
+                                <div class="row-lead">
+                                    <Avatar
+                                        name={user.displayName || user.username}
+                                        accent={selectedUserDns.includes(
+                                            user.dn,
+                                        )}
+                                    />
+                                    <div class="row-text">
+                                        <span class="row-title">
+                                            {user.username}
+                                            {#if user.displayName &&
+                                                user.displayName !==
+                                                    user.username}
+                                                <span class="display-name"
+                                                    >{user.displayName}</span
+                                                >
+                                            {/if}
+                                        </span>
+                                        <span class="row-sub" title={user.dn}>
+                                            {#if user.email}
+                                                {user.email}
+                                                ·
+                                            {/if}
+                                            {user.dn}
+                                        </span>
+                                    </div>
+                                </div>
+                                {#if selectedUserDns.includes(user.dn)}
+                                    <StatusPill tone="accent"
+                                        >Selected</StatusPill
+                                    >
+                                {/if}
+                            </label>
+                        {/each}
+                    </div>
+                </ListSurface>
             {/if}
         </div>
     {/if}
 </Loadable>
+
+<style lang="scss">
+    .ldap-users-page {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        margin-bottom: 2rem;
+    }
+
+    .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 10px;
+    }
+
+    .search {
+        position: relative;
+        flex: 1 1 240px;
+        min-width: 0;
+        color: var(--wg-muted);
+
+        :global(svg) {
+            position: absolute;
+            left: 12px;
+            top: 50%;
+            transform: translateY(-50%);
+            pointer-events: none;
+        }
+
+        input {
+            height: 42px;
+            padding-left: 36px;
+        }
+    }
+
+    .count {
+        font-size: 13px;
+        color: var(--wg-muted);
+        margin-bottom: 10px;
+    }
+
+    label.list-group-item {
+        cursor: pointer;
+        flex-wrap: nowrap;
+    }
+
+    .display-name {
+        font-weight: 400;
+        color: var(--wg-muted);
+        margin-left: 4px;
+    }
+</style>

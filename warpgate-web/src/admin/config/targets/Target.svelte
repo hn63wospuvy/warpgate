@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { ArrowLeft, BookOpen, MonitorPlay, PlugZap } from '@lucide/svelte'
     import {
         Alert,
         Button,
@@ -9,6 +10,8 @@
         ModalFooter,
         ModalHeader,
     } from '@sveltestrap/sveltestrap'
+    import ChipGroup from 'admin/config/ui/ChipGroup.svelte'
+    import ToggleChip from 'admin/config/ui/ToggleChip.svelte'
     import {
         api,
         type Role,
@@ -24,17 +27,20 @@
     import { stringifyError } from 'common/errors'
     import Loadable from 'common/Loadable.svelte'
     import RateLimitInput from 'common/RateLimitInput.svelte'
-    import SecretRefInput from 'common/SecretRefInput.svelte'
     import StickyActionBar from 'common/StickyActionBar.svelte'
+    import KindBadge from 'common/ui/KindBadge.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import { TargetKind } from 'gateway/lib/api'
     import { serverInfo } from 'gateway/lib/store'
     import {
         openWebDesktopSession,
         openWebSshSession,
     } from 'gateway/lib/webSessions'
-    import { replace } from 'svelte-spa-router'
-    import TlsConfiguration from '../../TlsConfiguration.svelte'
-    import HttpHeadersEditor from './http/HeadersEditor.svelte'
+    import { link, replace } from 'svelte-spa-router'
+    import TargetDbOptions from './db/Options.svelte'
+    import FieldGrid from './FieldGrid.svelte'
+    import TargetHttpOptions from './http/Options.svelte'
+    import TargetKubernetesOptions from './kubernetes/Options.svelte'
     import ProtocolDocs from './ProtocolDocs.svelte'
     import TargetRdpOptions from './rdp/Options.svelte'
     import TargetSshOptions from './ssh/Options.svelte'
@@ -53,6 +59,9 @@
     let connectionsInstructionsModalOpen = $state(false)
     let groups: TargetGroup[] = $state([])
     let loadRolesPromise: Promise<Role[]> = $state(Promise.resolve([]))
+    let sshOptions: TargetSshOptions | undefined = $state()
+
+    const initPromise = init()
 
     async function init() {
         ;[target, groups] = await Promise.all([
@@ -82,6 +91,7 @@
                 id: params.id,
                 targetDataRequest: target,
             })
+            error = undefined
         } catch (err) {
             error = await stringifyError(err)
         }
@@ -108,6 +118,13 @@
         }
     }
 
+    async function testConnection() {
+        document
+            .getElementById('connection-heading')
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        await sshOptions?.checkHostKey()
+    }
+
     async function toggleRole(role: Role) {
         if (!target) return
         if (roleIsAllowed[role.id]) {
@@ -124,365 +141,225 @@
             roleIsAllowed = { ...roleIsAllowed, [role.id]: true }
         }
     }
+
+    function usernameHint(t: Target): string | undefined {
+        const example = `${$serverInfo?.username ?? 'alice'}:${t.name || 'target'}`
+        if (t.options.kind === TargetKind.Ssh) {
+            return `Used in SSH usernames, e.g. ${example}`
+        }
+        if (
+            t.options.kind === TargetKind.MySql ||
+            t.options.kind === TargetKind.Postgres
+        ) {
+            return `Used in database usernames, e.g. ${example}`
+        }
+        return undefined
+    }
 </script>
 
-<Loadable promise={init()} bind:value={target}>
+<Loadable promise={initPromise} bind:value={target}>
     {#snippet children(target)}
-        <div class="main-container container-max-lg">
-            <div class="flex-grow-1">
-                <Modal
-                    isOpen={connectionsInstructionsModalOpen}
-                    toggle={() => (connectionsInstructionsModalOpen = false)}
-                    size="lg"
+        <Modal
+            class="wg-config"
+            isOpen={connectionsInstructionsModalOpen}
+            toggle={() => (connectionsInstructionsModalOpen = false)}
+            size="lg"
+        >
+            <ModalHeader>Access instructions</ModalHeader>
+            <ModalBody>
+                {#if target.options.kind === 'Ssh' ||
+                    target.options.kind === 'MySql' ||
+                    target.options.kind === 'Postgres' ||
+                    target.options.kind === 'Kubernetes'}
+                    <Loadable promise={api.getUsers()}>
+                        {#snippet children(users)}
+                            <FormGroup floating label="Select a user">
+                                <select
+                                    bind:value={selectedUsername}
+                                    class="form-control"
+                                >
+                                    {#each users as user (user.id)}
+                                        <option value={user.username}>
+                                            {user.username}
+                                        </option>
+                                    {/each}
+                                </select>
+                            </FormGroup>
+                        {/snippet}
+                    </Loadable>
+                {/if}
+
+                {#key connectionsInstructionsModalOpen}<!-- regenerate examples when modal opens -->
+                    <ConnectionInstructions
+                        targetName={target.name}
+                        username={selectedUsername}
+                        targetKind={target.options.kind}
+                        targetExternalHost={target.options.kind ===
+                        TargetKind.Http
+                            ? target.options.externalHost
+                            : undefined}
+                        targetDefaultDatabaseName={target.options.kind ===
+                            TargetKind.MySql ||
+                        target.options.kind === TargetKind.Postgres
+                            ? target.options.defaultDatabaseName
+                            : undefined}
+                    />
+                {/key}
+            </ModalBody>
+            <ModalFooter>
+                <Button
+                    color="secondary"
+                    class="modal-button"
+                    block
+                    on:click={() => (connectionsInstructionsModalOpen = false)}
                 >
-                    <ModalHeader>Access instructions</ModalHeader>
-                    <ModalBody>
-                        {#if target.options.kind === 'Ssh' ||
-                            target.options.kind === 'MySql' ||
-                            target.options.kind === 'Postgres' ||
-                            target.options.kind === 'Kubernetes'}
-                            <Loadable promise={api.getUsers()}>
-                                {#snippet children(users)}
-                                    <FormGroup floating label="Select a user">
-                                        <select
-                                            bind:value={selectedUsername}
-                                            class="form-control"
-                                        >
-                                            {#each users as user (user.id)}
-                                                <option value={user.username}>
-                                                    {user.username}
-                                                </option>
-                                            {/each}
-                                        </select>
-                                    </FormGroup>
-                                {/snippet}
-                            </Loadable>
-                        {/if}
+                    Close
+                </Button>
+            </ModalFooter>
+        </Modal>
 
-                        {#key connectionsInstructionsModalOpen}<!-- regenerate examples when modal opens -->
-                            <ConnectionInstructions
-                                targetName={target.name}
-                                username={selectedUsername}
-                                targetKind={target.options.kind}
-                                targetExternalHost={target.options.kind ===
-                                TargetKind.Http
-                                    ? target.options.externalHost
-                                    : undefined}
-                                targetDefaultDatabaseName={target.options
-                                    .kind === TargetKind.MySql ||
-                                target.options.kind === TargetKind.Postgres
-                                    ? target.options.defaultDatabaseName
-                                    : undefined}
-                            />
-                        {/key}
-                    </ModalBody>
-                    <ModalFooter>
-                        <Button
-                            color="secondary"
-                            class="modal-button"
-                            block
-                            on:click={() =>
-                                (connectionsInstructionsModalOpen = false)}
-                        >
-                            Close
-                        </Button>
-                    </ModalFooter>
-                </Modal>
-
-                <div class="page-summary-bar">
-                    <div>
-                        <h1>{target.name}</h1>
-                        <div class="text-muted">
-                            {#if target.options.kind === 'MySql'}
-                                MySQL target
-                            {/if}
-                            {#if target.options.kind === 'Postgres'}
-                                PostgreSQL target
-                            {/if}
-                            {#if target.options.kind === 'Ssh'}
-                                SSH target
-                            {/if}
-                            {#if target.options.kind === 'Http'}
-                                HTTP target
-                            {/if}
-                            {#if target.options.kind === 'Kubernetes'}
-                                Kubernetes target
-                            {/if}
+        <div class="target-page">
+            <div class="main-col">
+                <div class="header">
+                    <PageHeader
+                        title={target.name}
+                        subtitle="Changes apply to new sessions. Existing sessions are not interrupted."
+                    >
+                        {#snippet back()}
+                            <a href="/config/targets" use:link>
+                                <ArrowLeft size={16} />
+                                Target configuration
+                            </a>
+                        {/snippet}
+                        <div class="kind">
+                            <KindBadge kind={target.options.kind} />
                         </div>
-                    </div>
+                    </PageHeader>
                 </div>
 
                 <SectionedForm>
                     <Section id="general" title="General">
-                        <div class="row">
-                            <div
-                                class:col-md-8={groups.length > 0}
-                                class:col-md-12={!groups.length}
-                            >
-                                <FormGroup floating label="Name">
-                                    <Input
-                                        class="form-control"
-                                        bind:value={target.name}
-                                    />
-                                </FormGroup>
-                            </div>
+                        <FieldGrid min={220}>
+                            <FormGroup floating label="Name">
+                                <Input
+                                    class="form-control mono"
+                                    bind:value={target.name}
+                                />
+                                {#if usernameHint(target)}
+                                    <small class="form-text">
+                                        {usernameHint(target)}
+                                    </small>
+                                {/if}
+                            </FormGroup>
 
                             {#if groups.length > 0}
-                                <div class="col-md-4">
-                                    <FormGroup floating label="Group">
-                                        <select
-                                            class="form-control"
-                                            bind:value={target.groupId}
-                                        >
-                                            <option value={undefined}>
-                                                No group
+                                <FormGroup floating label="Group">
+                                    <select
+                                        class="form-control"
+                                        bind:value={target.groupId}
+                                    >
+                                        <option value={undefined}>
+                                            No group
+                                        </option>
+                                        {#each groups as group (group.id)}
+                                            <option value={group.id}>
+                                                {group.name}
                                             </option>
-                                            {#each groups as group (group.id)}
-                                                <option value={group.id}>
-                                                    {group.name}
-                                                </option>
-                                            {/each}
-                                        </select>
-                                    </FormGroup>
-                                </div>
+                                        {/each}
+                                    </select>
+                                </FormGroup>
                             {/if}
-                        </div>
+                        </FieldGrid>
 
-                        <FormGroup floating label="Description">
+                        <FormGroup floating label="Description" class="mb-0">
                             <Input bind:value={target.description} />
                         </FormGroup>
                     </Section>
 
-                    <Section id="target-options" title="Target options">
-                        {#if target.options.kind === 'Ssh'}
-                            <TargetSshOptions
-                                id={target.id}
-                                name={target.name}
-                                options={target.options}
-                            />
-                        {/if}
+                    {#if target.options.kind === 'Ssh'}
+                        <TargetSshOptions
+                            bind:this={sshOptions}
+                            id={target.id}
+                            name={target.name}
+                            options={target.options}
+                        />
+                    {/if}
 
-                        {#if target.options.kind === 'Vnc'}
-                            <TargetVncOptions
-                                id={target.id}
-                                name={target.name}
-                                bind:options={target.options}
-                            />
-                        {/if}
+                    {#if target.options.kind === 'Vnc'}
+                        <TargetVncOptions
+                            id={target.id}
+                            name={target.name}
+                            bind:options={target.options}
+                        />
+                    {/if}
 
-                        {#if target.options.kind === 'Rdp'}
-                            <TargetRdpOptions
-                                id={target.id}
-                                name={target.name}
-                                bind:options={target.options}
-                            />
-                        {/if}
+                    {#if target.options.kind === 'Rdp'}
+                        <TargetRdpOptions
+                            id={target.id}
+                            name={target.name}
+                            bind:options={target.options}
+                        />
+                    {/if}
 
-                        {#if target.options.kind === 'Http'}
-                            <FormGroup floating label="Target URL">
-                                <input
-                                    class="form-control"
-                                    bind:value={target.options.url}
-                                >
-                            </FormGroup>
+                    {#if target.options.kind === 'Http'}
+                        <TargetHttpOptions options={target.options} />
+                    {/if}
 
-                            <TlsConfiguration bind:value={target.options.tls} />
+                    {#if target.options.kind === 'MySql' ||
+                        target.options.kind === 'Postgres'}
+                        <TargetDbOptions
+                            id={target.id}
+                            name={target.name}
+                            options={target.options}
+                        />
+                    {/if}
 
-                            {#if $serverInfo?.externalHost}
-                                <FormGroup floating label="Bind to a domain">
-                                    <Input
-                                        type="text"
-                                        placeholder={`foo.${$serverInfo.externalHost}`}
-                                        bind:value={target.options.externalHost}
-                                    />
-                                </FormGroup>
-                            {/if}
-
-                            <h4 class="mt-4">Additional headers</h4>
-                            <HttpHeadersEditor
-                                bind:value={target.options.headers}
-                            />
-                        {/if}
-
-                        {#if target.options.kind === 'MySql' ||
-                            target.options.kind === 'Postgres'}
-                            <div class="row">
-                                <div class="col-8">
-                                    <FormGroup floating label="Target host">
-                                        <input
-                                            class="form-control"
-                                            bind:value={target.options.host}
-                                        >
-                                    </FormGroup>
-                                </div>
-                                <div class="col-4">
-                                    <FormGroup floating label="Target port">
-                                        <input
-                                            class="form-control"
-                                            type="number"
-                                            bind:value={target.options.port}
-                                            min="1"
-                                            max="65535"
-                                            step="1"
-                                        >
-                                    </FormGroup>
-                                </div>
-                            </div>
-
-                            <div class="row">
-                                <div class="col">
-                                    <FormGroup floating label="Username">
-                                        <input
-                                            class="form-control"
-                                            bind:value={target.options.username}
-                                        >
-                                    </FormGroup>
-                                </div>
-                                <div class="col">
-                                    {#if target.options.auth}
-                                        <FormGroup
-                                            floating
-                                            label="Authenticate using"
-                                        >
-                                            <select
-                                                class="form-control"
-                                                bind:value={target.options.auth
-                                                    .kind}
-                                            >
-                                                <option value="Password">
-                                                    Password
-                                                </option>
-                                                {#if $serverInfo?.runningOnEc2}
-                                                    <option value="IamRole">
-                                                        IAM Role
-                                                    </option>
-                                                {/if}
-                                            </select>
-                                        </FormGroup>
-                                    {/if}
-                                </div>
-                            </div>
-
-                            {#if target.options.auth?.kind === 'Password'}
-                                <SecretRefInput
-                                    bind:value={target.options.auth.password}
-                                    inlineLabel="Password"
-                                    disabled={!$adminPermissions.targetsEdit}
-                                    intendedUsage={{
-                                        kind: 'Target',
-                                        id: target.id,
-                                        name: target.name,
-                                    }}
-                                />
-                            {/if}
-
-                            <TlsConfiguration bind:value={target.options.tls} />
-                        {/if}
-
-                        {#if target.options.kind === 'Kubernetes'}
-                            <FormGroup floating label="Cluster URL">
-                                <input
-                                    class="form-control"
-                                    bind:value={target.options.clusterUrl}
-                                    placeholder="https://kubernetes.example.com:6443"
-                                >
-                            </FormGroup>
-
-                            <h5 class="mt-3">Authentication</h5>
-                            <FormGroup floating label="Auth Type">
-                                <select
-                                    class="form-control"
-                                    bind:value={target.options.auth.kind}
-                                >
-                                    <option value="Certificate">
-                                        Certificate
-                                    </option>
-                                    <option value="Token">Token</option>
-                                    {#if $serverInfo?.runningOnEc2}
-                                        <option value="IamRole">
-                                            IAM Role
-                                        </option>
-                                    {/if}
-                                </select>
-                            </FormGroup>
-
-                            {#if target.options.auth.kind === 'Certificate'}
-                                <FormGroup floating label="Client Certificate">
-                                    <textarea
-                                        class="form-control"
-                                        style="height: 18rem;"
-                                        bind:value={target.options.auth
-                                            .certificate}
-                                        placeholder="-----BEGIN CERTIFICATE-----"
-                                    ></textarea>
-                                </FormGroup>
-                                <FormGroup floating label="Client Private Key">
-                                    <textarea
-                                        class="form-control"
-                                        style="height: 12rem;"
-                                        bind:value={target.options.auth
-                                            .privateKey}
-                                        placeholder="-----BEGIN RSA PRIVATE KEY-----"
-                                    ></textarea>
-                                </FormGroup>
-                            {/if}
-
-                            {#if target.options.auth.kind === 'Token'}
-                                <SecretRefInput
-                                    bind:value={target.options.auth.token}
-                                    inlineLabel="Bearer Token"
-                                    disabled={!$adminPermissions.targetsEdit}
-                                    intendedUsage={{
-                                        kind: 'Target',
-                                        id: target.id,
-                                        name: target.name,
-                                    }}
-                                />
-                            {/if}
-
-                            <TlsConfiguration bind:value={target.options.tls} />
-                        {/if}
-                    </Section>
+                    {#if target.options.kind === 'Kubernetes'}
+                        <TargetKubernetesOptions
+                            id={target.id}
+                            name={target.name}
+                            options={target.options}
+                        />
+                    {/if}
 
                     <Section
                         id="roles"
-                        title="Roles"
-                        bodyTitle="Allow access for roles"
+                        title="Who can access"
+                        description="Users with any of these roles see this target."
                     >
                         <Loadable promise={loadRolesPromise}>
                             {#snippet children(roles)}
-                                <div class="list-group list-group-flush mb-3">
-                                    {#each roles as role (role.id)}
-                                        <label
-                                            for="role-{role.id}"
-                                            class="list-group-item list-group-item-action d-flex align-items-center"
-                                        >
-                                            <Input
-                                                id="role-{role.id}"
-                                                class="mb-0 me-2"
-                                                type="switch"
+                                {#if roles.length}
+                                    <ChipGroup>
+                                        {#each roles as role (role.id)}
+                                            <ToggleChip
+                                                active={!!roleIsAllowed[
+                                                    role.id
+                                                ]}
                                                 disabled={!$adminPermissions.targetsEdit}
-                                                on:change={() =>
-                                                    toggleRole(role)}
-                                                checked={roleIsAllowed[role.id]}
-                                            />
-                                            <div>
-                                                <div>{role.name}</div>
-                                                {#if role.description}
-                                                    <small class="text-muted"
-                                                        >{role.description}</small
-                                                    >
-                                                {/if}
-                                            </div>
-                                        </label>
-                                    {/each}
-                                </div>
+                                                title={role.description ||
+                                                    undefined}
+                                                onclick={() => toggleRole(role)}
+                                            >
+                                                {role.name}
+                                            </ToggleChip>
+                                        {/each}
+                                    </ChipGroup>
+                                {:else}
+                                    <div class="muted-note">
+                                        No roles exist yet.
+                                        <a href="/config/access-roles" use:link
+                                            >Create a role</a
+                                        >
+                                        to grant access.
+                                    </div>
+                                {/if}
                             {/snippet}
                         </Loadable>
                     </Section>
 
                     <Section id="network" title="Network">
-                        <FormGroup>
+                        <FormGroup class="mb-0">
                             <label for="rateLimitBytesPerSecond">
                                 Global bandwidth limit
                             </label>
@@ -497,7 +374,11 @@
                         target.options.kind === 'Postgres'}
                         <Section id="advanced" title="Advanced">
                             {#if target.options.kind === 'Postgres'}
-                                <FormGroup floating label="Protocol version">
+                                <FormGroup
+                                    floating
+                                    label="Protocol version"
+                                    class="mb-0"
+                                >
                                     <select
                                         class="form-control"
                                         bind:value={target.options
@@ -506,7 +387,7 @@
                                         <option value="3.2">3.2</option>
                                         <option value="3.0">3.0</option>
                                     </select>
-                                    <small class="form-text text-muted">
+                                    <small class="form-text">
                                         Postgres protocol version for the target
                                         connection. You might have to choose 3.0
                                         here for some non-compliant Postgres
@@ -515,15 +396,19 @@
                                     </small>
                                 </FormGroup>
 
-                                <FormGroup floating label="Idle timeout">
+                                <FormGroup
+                                    floating
+                                    label="Idle timeout"
+                                    class="mb-0"
+                                >
                                     <input
-                                        class="form-control"
+                                        class="form-control mono"
                                         type="text"
                                         placeholder="10m"
                                         bind:value={target.options.idleTimeout}
                                         title="Human-readable duration (e.g., '30m', '1h', '2h30m'). Default: 10m"
                                     >
-                                    <small class="form-text text-muted">
+                                    <small class="form-text">
                                         How long an authenticated session can
                                         remain idle before requiring
                                         re-authentication. Examples: 30m, 1h,
@@ -535,15 +420,16 @@
                             <FormGroup
                                 floating
                                 label="Default database name for connection examples"
+                                class="mb-0"
                             >
                                 <input
-                                    class="form-control"
+                                    class="form-control mono"
                                     type="text"
                                     placeholder="database-name"
                                     bind:value={target.options
                                         .defaultDatabaseName}
                                 >
-                                <small class="form-text text-muted">
+                                <small class="form-text">
                                     Default database name used in connection
                                     examples. This is only for display purposes
                                     and does not restrict which databases users
@@ -555,14 +441,11 @@
                     {/if}
 
                     <Section id="access-control" title="Access control">
-                        <label
-                            for="requireApproval"
-                            class="d-flex align-items-center mb-2"
-                        >
+                        <div>
                             <Input
                                 id="requireApproval"
-                                class="mb-0 me-2"
                                 type="switch"
+                                label="Require administrator approval for each connection"
                                 on:change={() => {
                                     target.requireApproval =
                                         !target.requireApproval
@@ -570,17 +453,14 @@
                                 }}
                                 checked={target.requireApproval}
                             />
-                            <div>
-                                Require administrator approval for each
-                                connection
-                            </div>
-                        </label>
-                        <small class="form-text text-muted">
-                            Sessions are held after authentication — including
-                            ticket connections — until an administrator approves
-                            them. HTTP and Kubernetes requests are refused with
-                            a retryable response until then.
-                        </small>
+                            <small class="form-text d-block">
+                                Sessions are held after authentication —
+                                including ticket connections — until an
+                                administrator approves them. HTTP and Kubernetes
+                                requests are refused with a retryable response
+                                until then.
+                            </small>
+                        </div>
                     </Section>
 
                     {#if $serverInfo?.ticketSelfServiceEnabled}
@@ -588,14 +468,11 @@
                             id="self-service-tickets"
                             title="Self-service tickets"
                         >
-                            <label
-                                for="ticketRequestsDisabled"
-                                class="d-flex align-items-center mb-2"
-                            >
+                            <div class="switches">
                                 <Input
                                     id="ticketRequestsDisabled"
-                                    class="mb-0 me-2"
                                     type="switch"
+                                    label="Disable ticket requests for this target"
                                     on:change={() => {
                                         target.ticketRequestsDisabled =
                                             !target.ticketRequestsDisabled
@@ -603,19 +480,11 @@
                                     }}
                                     checked={target.ticketRequestsDisabled}
                                 />
-                                <div>
-                                    Disable ticket requests for this target
-                                </div>
-                            </label>
 
-                            <label
-                                for="ticketRequireApproval"
-                                class="d-flex align-items-center mb-2"
-                            >
                                 <Input
                                     id="ticketRequireApproval"
-                                    class="mb-0 me-2"
                                     type="switch"
+                                    label="Always require admin approval"
                                     on:change={() => {
                                         target.ticketRequireApproval =
                                             !target.ticketRequireApproval
@@ -623,114 +492,179 @@
                                     }}
                                     checked={target.ticketRequireApproval}
                                 />
-                                <div>Always require admin approval</div>
-                            </label>
+                            </div>
 
-                            <DurationInput
-                                label="Max self-service ticket duration"
-                                seconds={target.ticketMaxDurationSeconds}
-                                onChange={v => {
-                                    target.ticketMaxDurationSeconds = v
-                                    update()
-                                }}
-                                class="mb-1"
-                            />
-                            <small class="form-text text-muted mb-3 d-block">
-                                Examples: 30m, 8h, 1d. Leave empty to use the
-                                global default.
-                            </small>
+                            <FieldGrid min={220}>
+                                <div>
+                                    <DurationInput
+                                        label="Max self-service ticket duration"
+                                        seconds={target.ticketMaxDurationSeconds}
+                                        onChange={v => {
+                                            target.ticketMaxDurationSeconds = v
+                                            update()
+                                        }}
+                                        class="mb-1"
+                                    />
+                                    <small class="form-text d-block">
+                                        Examples: 30m, 8h, 1d. Leave empty to
+                                        use the global default.
+                                    </small>
+                                </div>
 
-                            <FormGroup floating label="Max uses per ticket">
-                                <input
-                                    type="number"
-                                    min="1"
-                                    class="form-control"
-                                    value={target.ticketMaxUses ?? ''}
-                                    onchange={e => {
-                                        const v = parseInt(
-                                            e.currentTarget.value,
-                                            10,
-                                        )
-                                        target.ticketMaxUses = Number.isNaN(v)
-                                            ? undefined
-                                            : v
-                                        update()
-                                    }}
-                                >
-                                <small class="form-text text-muted">
-                                    Leave empty to use the global default.
-                                </small>
-                            </FormGroup>
+                                <FormGroup floating label="Max uses per ticket">
+                                    <input
+                                        type="number"
+                                        min="1"
+                                        class="form-control mono"
+                                        value={target.ticketMaxUses ?? ''}
+                                        onchange={e => {
+                                            const v = parseInt(
+                                                e.currentTarget.value,
+                                                10,
+                                            )
+                                            target.ticketMaxUses = Number.isNaN(
+                                                v,
+                                            )
+                                                ? undefined
+                                                : v
+                                            update()
+                                        }}
+                                    >
+                                    <small class="form-text">
+                                        Leave empty to use the global default.
+                                    </small>
+                                </FormGroup>
+                            </FieldGrid>
                         </Section>
                     {/if}
                 </SectionedForm>
+
+                {#if error}
+                    <Alert color="danger" class="mb-3">{error}</Alert>
+                {/if}
+
+                <StickyActionBar>
+                    {#snippet start()}
+                        {#if ($serverInfo?.webClientsEnabled ?? true) &&
+                            (target.options.kind === 'Ssh' ||
+                                target.options.kind === 'Rdp' ||
+                                target.options.kind === 'Vnc')}
+                            <AsyncButton color="secondary" click={connect}>
+                                <MonitorPlay size={15} />
+                                Connect
+                            </AsyncButton>
+                        {/if}
+                        <Button
+                            color="secondary"
+                            onclick={() => {
+                                connectionsInstructionsModalOpen = true
+                            }}
+                        >
+                            <BookOpen size={15} />
+                            <span class="label-long">Access instructions</span>
+                            <span class="label-short">Instructions</span>
+                        </Button>
+                        {#if target.options.kind === 'Ssh' &&
+                            $adminPermissions.targetsEdit}
+                            <AsyncButton
+                                color="secondary"
+                                click={testConnection}
+                            >
+                                <PlugZap size={15} />
+                                Test connection
+                            </AsyncButton>
+                        {/if}
+                    {/snippet}
+
+                    <AsyncButton
+                        color="danger"
+                        click={remove}
+                        disabled={!$adminPermissions.targetsDelete}
+                    >
+                        Remove
+                    </AsyncButton>
+
+                    <AsyncButton
+                        color="primary"
+                        click={update}
+                        disabled={!$adminPermissions.targetsEdit}
+                    >
+                        Save changes
+                    </AsyncButton>
+                </StickyActionBar>
             </div>
 
-            {#if target}
-                <div class="docs-container">
-                    <ProtocolDocs kind={target.options.kind} />
-                </div>
-            {/if}
+            <aside class="docs-col">
+                <ProtocolDocs kind={target.options.kind} />
+            </aside>
         </div>
     {/snippet}
 </Loadable>
 
-{#if error}
-    <Alert color="danger">{error}</Alert>
-{/if}
-
-<StickyActionBar>
-    {#snippet start()}
-        {#if ($serverInfo?.webClientsEnabled ?? true) &&
-            target &&
-            (target.options.kind === 'Ssh' ||
-                target.options.kind === 'Rdp' ||
-                target.options.kind === 'Vnc')}
-            <AsyncButton color="secondary" click={connect}>
-                Connect
-            </AsyncButton>
-        {/if}
-        <Button
-            color="secondary"
-            onclick={() => {
-                connectionsInstructionsModalOpen = true
-            }}
-        >
-            Access instructions
-        </Button>
-    {/snippet}
-
-    <AsyncButton
-        color="primary"
-        click={update}
-        disabled={!$adminPermissions.targetsEdit}
-    >
-        Update configuration
-    </AsyncButton>
-
-    <AsyncButton
-        color="danger"
-        click={remove}
-        disabled={!$adminPermissions.targetsDelete}
-    >
-        Remove
-    </AsyncButton>
-</StickyActionBar>
-
 <style lang="scss">
-    @media (max-width: 900px) {
-        .main-container {
-            flex-direction: column;
+    .target-page {
+        display: grid;
+        grid-template-columns: minmax(0, 780px) minmax(200px, 260px);
+        gap: 28px;
+        align-items: start;
+
+        @media (max-width: 1240px) {
+            grid-template-columns: minmax(0, 780px);
         }
     }
 
-    .main-container {
+    .main-col {
+        min-width: 0;
         display: flex;
-        gap: 2rem;
+        flex-direction: column;
     }
 
-    .docs-container {
-        width: 240px;
-        flex: none;
+    .docs-col {
+        min-width: 0;
+        position: sticky;
+        top: calc(var(--wg-topbar-height, 60px) + 16px);
+
+        @media (max-width: 1240px) {
+            position: static;
+            margin-top: 8px;
+        }
+    }
+
+    .header :global(h1) {
+        font-family: var(--wg-mono);
+        font-size: 26px;
+    }
+
+    .kind {
+        margin-top: 4px;
+    }
+
+    .muted-note {
+        font-size: 14px;
+        color: var(--wg-muted);
+    }
+
+    .switches {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+
+        :global(.form-check) {
+            margin-bottom: 0;
+        }
+    }
+
+    .label-short {
+        display: none;
+    }
+
+    @media (max-width: 480px) {
+        .label-long {
+            display: none;
+        }
+
+        .label-short {
+            display: inline;
+        }
     }
 </style>

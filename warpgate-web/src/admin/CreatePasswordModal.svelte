@@ -3,11 +3,11 @@
         Alert,
         Button,
         Form,
-        FormGroup,
         Input,
         Modal,
         ModalBody,
         ModalFooter,
+        ModalHeader,
     } from '@sveltestrap/sveltestrap'
     import { ResponseError as AdminApiResponseError } from 'admin/lib/api'
     import {
@@ -52,7 +52,13 @@
     }
 </script>
 
-<Modal toggle={_cancel} {isOpen} on:open={() => field?.focus()}>
+<Modal
+    class="wg-config"
+    toggle={_cancel}
+    {isOpen}
+    on:open={() => field?.focus()}
+>
+    <ModalHeader toggle={_cancel}>Set a password</ModalHeader>
     <Form
         {validated}
         on:submit={e => {
@@ -61,8 +67,12 @@
         }}
     >
         <ModalBody>
-            <FormGroup floating label="Enter a new password" spacing="0">
+            <div class="field">
+                <label class="form-label" for="new-password-input">
+                    New password
+                </label>
                 <Input
+                    id="new-password-input"
                     bind:inner={field}
                     type="password"
                     placeholder="New password"
@@ -70,9 +80,9 @@
                     autocomplete="new-password"
                     bind:value={password}
                 />
-            </FormGroup>
+            </div>
             {#if policyViolations.length}
-                <Alert color="danger">
+                <Alert color="danger" class="mt-3 mb-0">
                     Password must meet the following requirements:
                     <ul class="m-0">
                         {#each policyViolations as violation (violation)}
@@ -101,16 +111,33 @@
         </ModalBody>
         <ModalFooter>
             <Button
+                type="button"
+                class="modal-button"
+                color="secondary"
+                on:click={_cancel}
+            >
+                Cancel
+            </Button>
+            <Button
+                type="submit"
                 class="modal-button"
                 color="primary"
                 on:click={() => (validated = true)}
             >
-                Create
-            </Button>
-
-            <Button class="modal-button" color="secondary" on:click={_cancel}>
-                Cancel
+                Set password
             </Button>
         </ModalFooter>
     </Form>
 </Modal>
+
+<style>
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .field :global(.form-label) {
+        margin: 0;
+    }
+</style>

@@ -1,6 +1,7 @@
 <script lang="ts">
     import { FormGroup, Input } from '@sveltestrap/sveltestrap'
     import { LdapUsernameAttribute, type Tls } from 'admin/lib/api'
+    import Section from 'admin/lib/Section.svelte'
     import TlsConfiguration from 'admin/TlsConfiguration.svelte'
 
     interface Props {
@@ -46,30 +47,28 @@
     ]
 </script>
 
-<div class="mt-4">
-    <div class="row">
-        <div class="col-md-8 d-flex align-items-center gap-3">
-            <FormGroup floating label="Host" class="flex-grow-1">
-                <Input bind:value={host} required />
-            </FormGroup>
-        </div>
-        <div class="col-md-4">
-            <FormGroup floating label="Port">
-                <Input bind:value={port} type="number" required />
-            </FormGroup>
-        </div>
-    </div>
-    <TlsConfiguration bind:value={tls} class="flex-grow-1" />
-</div>
-
-<div class="mt-4 row">
-    <div class="col-md-6">
-        <FormGroup floating label="Bind username / DN">
-            <Input bind:value={bindDn} required />
+<Section id="connection" title="Connection">
+    <div class="grid host-grid">
+        <FormGroup floating label="Host" class="mb-0 span-2">
+            <Input class="mono" bind:value={host} required />
+        </FormGroup>
+        <FormGroup floating label="Port" class="mb-0">
+            <Input class="mono" bind:value={port} type="number" required />
         </FormGroup>
     </div>
-    <div class="col-md-6">
-        <FormGroup floating label="Bind password">
+    <TlsConfiguration bind:value={tls} />
+</Section>
+
+<Section
+    id="directory"
+    title="Directory"
+    description="How Warpgate binds to the directory and finds users in it."
+>
+    <div class="grid">
+        <FormGroup floating label="Bind username / DN" class="mb-0">
+            <Input class="mono" bind:value={bindDn} required />
+        </FormGroup>
+        <FormGroup floating label="Bind password" class="mb-0">
             <Input
                 type="password"
                 bind:value={bindPassword}
@@ -77,31 +76,59 @@
                 required={passwordRequired}
             />
         </FormGroup>
-    </div>
-</div>
-
-<div class="mt-4 row">
-    <div class="col-md-6">
-        <FormGroup floating label="User query filter">
-            <Input bind:value={userFilter} />
+        <FormGroup floating label="User query filter" class="mb-0">
+            <Input class="mono" bind:value={userFilter} />
         </FormGroup>
-    </div>
-    <div class="col-md-6">
-        <FormGroup floating label="LDAP attribute to read usernames from">
+        <FormGroup
+            floating
+            label="LDAP attribute to read usernames from"
+            class="mb-0"
+        >
             <select class="form-control" bind:value={usernameAttribute}>
                 {#each usernameAttributeOptions as item (item.value)}
                     <option value={item.value}>{item.name}</option>
                 {/each}
             </select>
         </FormGroup>
-        <FormGroup floating label="LDAP attribute to read SSH keys from">
-            <Input bind:value={sshKeyAttribute} placeholder="sshPublicKey" />
-        </FormGroup>
-        <FormGroup floating label="LDAP object UUID attribute">
+        <FormGroup
+            floating
+            label="LDAP attribute to read SSH keys from"
+            class="mb-0"
+        >
             <Input
+                class="mono"
+                bind:value={sshKeyAttribute}
+                placeholder="sshPublicKey"
+            />
+        </FormGroup>
+        <FormGroup floating label="LDAP object UUID attribute" class="mb-0">
+            <Input
+                class="mono"
                 bind:value={uuidAttribute}
                 placeholder="Automatic (objectGUID / entryUUID)"
             />
         </FormGroup>
     </div>
-</div>
+</Section>
+
+<style>
+    .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 14px;
+    }
+
+    .host-grid {
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    }
+
+    .grid :global(.span-2) {
+        grid-column: span 2;
+    }
+
+    @media (max-width: 480px) {
+        .grid :global(.span-2) {
+            grid-column: auto;
+        }
+    }
+</style>

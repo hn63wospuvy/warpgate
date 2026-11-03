@@ -24,6 +24,7 @@
     import Loadable from 'common/Loadable.svelte'
     import RateLimitInput from 'common/RateLimitInput.svelte'
     import StickyActionBar from 'common/StickyActionBar.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import { api as gatewayApi } from 'gateway/lib/api'
     import { reloadServerInfo } from 'gateway/lib/store'
     import { link } from 'svelte-spa-router'
@@ -172,10 +173,11 @@
     }
 </script>
 
-<div class="container-max-md">
-    <div class="page-summary-bar">
-        <h1>global parameters</h1>
-    </div>
+<div class="parameters-page">
+    <PageHeader
+        title="Global parameters"
+        subtitle="Instance-wide settings for credentials, protocols, login and recordings."
+    />
 
     <PermissionGate
         perm="configEdit"
@@ -1309,13 +1311,20 @@
                         </SectionedForm>
 
                         <StickyActionBar>
+                            {#snippet start()}
+                                <span class="footer-hint">
+                                    {formValid
+                                        ? 'Changes apply instance-wide once saved.'
+                                        : 'Fix the highlighted fields to save.'}
+                                </span>
+                            {/snippet}
                             <AsyncButton
                                 type="button"
-                                class="btn btn-primary"
+                                color="primary"
                                 disabled={!formValid}
                                 click={save}
                             >
-                                Save
+                                Save changes
                             </AsyncButton>
                         </StickyActionBar>
                     </form>
@@ -1333,3 +1342,29 @@
         />
     {/if}
 </div>
+
+<style lang="scss">
+    .parameters-page {
+        width: 100%;
+        max-width: 780px;
+        min-width: 0;
+
+        // Switch rows ("label > switch + text") used throughout the form
+        :global(label.d-flex.align-items-center) {
+            gap: 2px;
+            font-size: 14px;
+            line-height: 1.4;
+            cursor: pointer;
+        }
+
+        // Help text closing a subsection doesn't need its trailing gap
+        :global(.subsection .help-text:last-child) {
+            margin-bottom: 0;
+        }
+    }
+
+    .footer-hint {
+        font: 500 13px var(--wg-sans);
+        color: var(--wg-muted);
+    }
+</style>

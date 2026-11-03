@@ -1,64 +1,110 @@
 <script lang="ts">
-    import { Badge } from '@sveltestrap/sveltestrap'
-    import NavListItem from 'common/NavListItem.svelte'
-    import { TARGET_KIND_LABELS } from 'common/targetKinds'
-    import { TargetKind } from 'gateway/lib/api'
-
-    const kinds: {
-        value: TargetKind
-        description: string
-        experimental?: boolean
-    }[] = [
-        {
-            value: TargetKind.Ssh,
-            description: 'Expose access to shell, SFTP and port forwarding',
-        },
-        {
-            value: TargetKind.Http,
-            description: 'Warpgate will act as a reverse proxy',
-        },
-        {
-            value: TargetKind.MySql,
-            description: 'Expose access to a database server',
-        },
-        {
-            value: TargetKind.Postgres,
-            description: 'Expose access to a database server',
-        },
-        {
-            value: TargetKind.Kubernetes,
-            description:
-                'Expose Kubernetes API protocol for tools like kubectl',
-        },
-        {
-            value: TargetKind.Vnc,
-            description: 'Access a remote desktop in the browser',
-        },
-        {
-            value: TargetKind.Rdp,
-            description: 'Access a Windows remote desktop in the browser',
-        },
-    ]
+    import { ArrowLeft, ChevronRight } from '@lucide/svelte'
+    import StatusPill from 'admin/config/ui/StatusPill.svelte'
+    import KindIcon from 'common/ui/KindIcon.svelte'
+    import { kindLabel } from 'common/ui/kinds'
+    import PageHeader from 'common/ui/PageHeader.svelte'
+    import { link } from 'svelte-spa-router'
+    import { KIND_CHOICES } from './kindChoices'
 </script>
 
-<div class="container-max-md">
-    <div class="page-summary-bar">
-        <h1>add a target</h1>
-    </div>
+<div class="choose-kind">
+    <PageHeader
+        title="Add a target"
+        subtitle="Choose what kind of destination Warpgate will protect."
+    >
+        {#snippet back()}
+            <a href="/config/targets" use:link>
+                <ArrowLeft size={16} />
+                Target configuration
+            </a>
+        {/snippet}
+    </PageHeader>
 
-    <div class="narrow-page">
-        {#each kinds as kind (kind.value)}
-            <NavListItem
-                title={TARGET_KIND_LABELS[kind.value]}
-                description={kind.description}
+    <div class="kind-grid">
+        {#each KIND_CHOICES as kind (kind.value)}
+            <a
+                class="kind-card"
                 href={`/config/targets/create/${kind.value}`}
+                use:link
             >
-                {#snippet addonSnippet()}
-                    {#if kind.experimental}
-                        <Badge color="warning">Experimental</Badge>
-                    {/if}
-                {/snippet}
-            </NavListItem>
+                <KindIcon kind={kind.value} />
+                <div class="text">
+                    <div class="title">
+                        {kindLabel(kind.value)}
+                        {#if kind.experimental}
+                            <StatusPill tone="warn">Experimental</StatusPill>
+                        {/if}
+                    </div>
+                    <div class="description">{kind.description}</div>
+                </div>
+                <ChevronRight size={16} class="chevron" />
+            </a>
         {/each}
     </div>
 </div>
+
+<style lang="scss">
+    .choose-kind {
+        max-width: 780px;
+        min-width: 0;
+    }
+
+    .kind-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+        gap: 12px;
+    }
+
+    .kind-card {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 16px;
+        min-width: 0;
+        background: var(--wg-surface);
+        border: 1px solid var(--wg-line);
+        border-radius: var(--wg-radius-lg);
+        color: var(--wg-text);
+        text-decoration: none !important;
+        transition:
+            background-color 0.15s,
+            border-color 0.15s;
+
+        &:hover {
+            background: var(--wg-surface2);
+            border-color: var(--wg-line-strong);
+        }
+
+        &:focus-visible {
+            outline: none;
+            box-shadow: 0 0 0 3px var(--wg-accent-soft);
+        }
+
+        :global(.chevron) {
+            flex: none;
+            color: var(--wg-muted);
+        }
+    }
+
+    .text {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+    }
+
+    .title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font: 600 15px var(--wg-sans);
+    }
+
+    .description {
+        font-size: 13px;
+        line-height: 1.4;
+        color: var(--wg-muted);
+    }
+</style>

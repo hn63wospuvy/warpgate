@@ -1,7 +1,6 @@
 <script lang="ts">
-    import { faPlus, faTrash } from '@fortawesome/free-solid-svg-icons'
-    import { Button, Input } from '@sveltestrap/sveltestrap'
-    import Fa from 'svelte-fa'
+    import { Plus, X } from '@lucide/svelte'
+    import { Input } from '@sveltestrap/sveltestrap'
 
     interface Props {
         ranges: string[] | null | undefined
@@ -33,54 +32,90 @@
     }
 </script>
 
-<div>
+<div class="ip-ranges">
     <!-- svelte-ignore a11y_label_has_associated_control -->
     <label class="form-label">Allowed IP ranges (CIDR)</label>
     {#if ranges?.length}
-        {#each ranges as range, index (index)}
-            <div class="d-flex align-items-center mb-2 gap-2">
-                <Input
-                    placeholder="e.g. 192.168.1.0/24"
-                    value={range}
-                    on:input={e => {
-                        if (ranges) {
-                            ranges[index] = e.target.value
-                            ranges = [...ranges]
-                        }
-                    }}
-                    invalid={!!range?.trim() && !isValidCidr(range)}
-                />
-                <Button
-                    color="link"
-                    size="sm"
-                    on:click={() => removeIpRange(index)}
-                >
-                    <Fa icon={faTrash} />
-                </Button>
-            </div>
-            {#if range?.trim() && !isValidCidr(range)}
-                <small
-                    class="form-text text-danger d-block mb-2"
-                    style="margin-top: -0.5rem"
-                >
-                    Invalid CIDR notation. Use a format like 192.168.1.0/24 or
-                    10.0.0.1/32.
-                </small>
-            {/if}
-        {/each}
+        <div class="rows">
+            {#each ranges as range, index (index)}
+                <div class="range-row">
+                    <Input
+                        class="mono"
+                        placeholder="e.g. 192.168.1.0/24"
+                        value={range}
+                        on:input={e => {
+                            if (ranges) {
+                                ranges[index] = e.target.value
+                                ranges = [...ranges]
+                            }
+                        }}
+                        invalid={!!range?.trim() && !isValidCidr(range)}
+                    />
+                    <button
+                        type="button"
+                        class="btn btn-ghost btn-icon"
+                        aria-label="Remove IP range"
+                        title="Remove"
+                        onclick={() => removeIpRange(index)}
+                    >
+                        <X size={16} />
+                    </button>
+                </div>
+                {#if range?.trim() && !isValidCidr(range)}
+                    <small class="invalid">
+                        Invalid CIDR notation. Use a format like 192.168.1.0/24
+                        or 10.0.0.1/32.
+                    </small>
+                {/if}
+            {/each}
+        </div>
     {/if}
-    <Button
-        class="d-flex align-items-center gap-2"
-        color="secondary"
-        size="sm"
-        on:click={addIpRange}
+    <button
+        type="button"
+        class="btn btn-secondary btn-sm add"
+        onclick={addIpRange}
     >
-        <Fa icon={faPlus} class="me-1" />
-        <div>Add IP range</div>
-    </Button>
-    <small class="form-text text-muted d-block mt-2">
+        <Plus size={14} />
+        Add IP range
+    </button>
+    <small class="form-text">
         If set, only connections from these IP ranges will be allowed. Use CIDR
         notation (e.g. 10.0.0.0/8, 192.168.1.0/24, or a single IP like
         1.2.3.4/32). Leave empty to allow all IPs.
     </small>
 </div>
+
+<style lang="scss">
+    .ip-ranges {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-width: 0;
+
+        .form-label {
+            margin-bottom: 0;
+        }
+    }
+
+    .rows {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .range-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        max-width: 420px;
+    }
+
+    .invalid {
+        color: var(--wg-danger);
+        font-size: 12px;
+    }
+
+    .add {
+        align-self: flex-start;
+    }
+</style>

@@ -25,11 +25,8 @@
           }
 </script>
 <script lang="ts">
-    import { faCheck, faWarning } from '@fortawesome/free-solid-svg-icons'
-
-    import { Alert } from '@sveltestrap/sveltestrap'
+    import { CircleCheck, ShieldAlert, TriangleAlert } from '@lucide/svelte'
     import CopyableTextArea from 'common/CopyableTextArea.svelte'
-    import Fa from 'svelte-fa'
 
     interface Props {
         result: CheckResult
@@ -39,40 +36,75 @@
 </script>
 
 {#if result.state === 'key-valid'}
-    <Alert color="success" class="d-flex align-items-center">
-        <Fa icon={faCheck} class="me-3" />
+    <div class="line ok">
+        <CircleCheck size={16} />
         Remote host key is trusted
-    </Alert>
+    </div>
 {/if}
+
 {#if result.state === 'key-unknown'}
-    <Alert color="warning">
-        <div>Remote host key is not trusted yet</div>
+    <div class="line warn">
+        <TriangleAlert size={16} />
+        Remote host key is not trusted yet
+    </div>
+    <div class="keys">
         <CopyableTextArea
             label="Remote key"
             value={`${result.actualKey.type} ${result.actualKey.publicKeyBase64}`}
         />
-    </Alert>
+    </div>
 {/if}
 
 {#if result.state === 'key-invalid'}
-    <Alert color="danger" class="d-flex align-items-center">
-        <Fa icon={faWarning} class="me-3" />
-        <div style="min-width: 0">
-            <h5>Remote host key has changed!</h5>
-            {#if result.trustedKeys.length}
-                <div class="mb-2">
-                    {#each result.trustedKeys as key (key)}
-                        <CopyableTextArea
-                            label="Known trusted key"
-                            value={`${key.type} ${key.publicKeyBase64}`}
-                        />
-                    {/each}
-                </div>
-            {/if}
+    <div class="line danger">
+        <ShieldAlert size={16} />
+        Remote host key has changed!
+    </div>
+    <div class="keys">
+        {#each result.trustedKeys as key (key)}
             <CopyableTextArea
-                label="Current remote key"
-                value={`${result.actualKey.type} ${result.actualKey.publicKeyBase64}`}
+                label="Known trusted key"
+                value={`${key.type} ${key.publicKeyBase64}`}
             />
-        </div>
-    </Alert>
+        {/each}
+        <CopyableTextArea
+            label="Current remote key"
+            value={`${result.actualKey.type} ${result.actualKey.publicKeyBase64}`}
+        />
+    </div>
 {/if}
+
+<style lang="scss">
+    .line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 30px;
+        font: 500 13px var(--wg-sans);
+
+        :global(svg) {
+            flex: none;
+        }
+
+        &.ok {
+            color: var(--wg-ok);
+        }
+
+        &.warn {
+            color: var(--wg-warn);
+        }
+
+        &.danger {
+            color: var(--wg-danger);
+        }
+    }
+
+    .keys {
+        margin-top: 8px;
+        min-width: 0;
+
+        :global(.form-floating:last-child) {
+            margin-bottom: 0;
+        }
+    }
+</style>

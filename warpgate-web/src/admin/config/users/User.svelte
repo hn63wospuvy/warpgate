@@ -1,10 +1,12 @@
 <script lang="ts">
     import {
-        faCaretDown,
-        faLink,
-        faUnlink,
-        faWrench,
-    } from '@fortawesome/free-solid-svg-icons'
+        ArrowLeft,
+        ChevronDown,
+        Clock,
+        Link2,
+        ScrollText,
+        Unlink,
+    } from '@lucide/svelte'
     import {
         Alert,
         Button,
@@ -18,7 +20,6 @@
         ModalBody,
         ModalFooter,
         ModalHeader,
-        Tooltip,
     } from '@sveltestrap/sveltestrap'
     import {
         type AdminRole,
@@ -34,16 +35,19 @@
     import { stringifyError } from 'common/errors'
     import { toLocalISO } from 'common/helpers'
     import Loadable from 'common/Loadable.svelte'
-    import PageSummaryBar from 'common/PageSummaryBar.svelte'
     import RateLimitInput from 'common/RateLimitInput.svelte'
     import RelativeDate from 'common/RelativeDate.svelte'
     import StickyActionBar from 'common/StickyActionBar.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import { formatDistanceToNow } from 'date-fns'
     import { serverInfo } from 'gateway/lib/store'
     import { onDestroy, onMount } from 'svelte'
-    import Fa from 'svelte-fa'
     import { link, replace } from 'svelte-spa-router'
     import AdminRolePermissionsBadge from '../AdminRolePermissionsBadge.svelte'
+    import Avatar from '../ui/Avatar.svelte'
+    import ChipGroup from '../ui/ChipGroup.svelte'
+    import StatusPill from '../ui/StatusPill.svelte'
+    import ToggleChip from '../ui/ToggleChip.svelte'
     import AllowedIpRangesEditor from './AllowedIpRangesEditor.svelte'
     import CredentialEditor from './CredentialEditor.svelte'
 
@@ -314,52 +318,64 @@
     }
 </script>
 
-<div class="container-max-md user-page-wrapper">
+<div class="user-page">
     <Loadable promise={initPromise}>
         {#if user}
+            <a class="back-link" href="/config/users" use:link>
+                <ArrowLeft size={16} />
+                Users &amp; roles
+            </a>
+
+            <div class="user-head">
+                <Avatar name={user.username} size={44} accent />
+                <div class="user-head-text">
+                    <PageHeader
+                        title={user.username}
+                        subtitle={user.ldapServerId
+                            ? 'User · linked to LDAP'
+                            : 'User'}
+                    />
+                </div>
+            </div>
+
             {#if error}
                 <Alert color="danger">{error}</Alert>
             {/if}
 
-            <PageSummaryBar title={user?.username ?? ''} subtitle="User" />
-
             <SectionedForm class="user-form">
                 <Section id="info" title="General">
-                    <div class="d-flex align-items-center gap-3">
-                        <FormGroup
-                            floating
-                            label="Username"
-                            class="flex-grow-1"
-                        >
+                    <div class="general-grid">
+                        <FormGroup floating label="Username" class="mb-0">
                             <Input
+                                class="mono"
                                 bind:value={user.username}
                                 disabled={!user.ldapServerId}
                             />
                         </FormGroup>
 
                         {#if $serverInfo?.hasLdap}
-                            <Dropdown class="mb-3">
+                            <Dropdown class="ldap-dropdown">
                                 <DropdownToggle
-                                    color={user.ldapServerId
-                                        ? 'info'
-                                        : 'secondary'}
-                                    class="d-flex align-items-center gap-2"
+                                    color="secondary"
+                                    class="ldap-toggle"
                                 >
                                     {#if user.ldapServerId}
-                                        <Fa icon={faLink} fw />
+                                        <Link2 size={15} />
+                                        Linked to LDAP
+                                    {:else}
+                                        LDAP
                                     {/if}
-                                    LDAP
-                                    <Fa icon={faCaretDown} />
+                                    <ChevronDown size={14} />
                                 </DropdownToggle>
-                                <DropdownMenu right={true}>
+                                <DropdownMenu end>
                                     {#if user.ldapServerId}
                                         <DropdownItem on:click={unlinkFromLdap}>
-                                            <Fa icon={faUnlink} fw />
+                                            <Unlink size={14} />
                                             Unlink from LDAP
                                         </DropdownItem>
                                     {:else}
                                         <DropdownItem on:click={autoLinkToLdap}>
-                                            <Fa icon={faLink} fw />
+                                            <Link2 size={14} />
                                             Auto-link to LDAP
                                         </DropdownItem>
                                     {/if}
@@ -368,13 +384,154 @@
                         {/if}
                     </div>
 
-                    <FormGroup floating label="Description">
+                    <FormGroup floating label="Description" class="mb-0">
                         <Input bind:value={user.description} />
                     </FormGroup>
                 </Section>
 
+                <Section
+                    id="roles"
+                    title="Roles"
+                    description="Users with a role can reach every target that role allows."
+                >
+                    <ChipGroup>
+                        {#each allRoles as role (role.id)}
+                            {@const isActive = userRoles.some(
+                                ur => ur.id === role.id && ur.isActive,
+                            )}
+                            {@const isExpired =
+                                !isActive &&
+                                userRoles.some(
+                                    ur => ur.id === role.id && ur.isExpired,
+                                )}
+                            <ToggleChip
+                                active={isActive}
+                                dimmed={isExpired}
+                                title={isExpired
+                                    ? 'Expired — click to reactivate'
+                                    : (role.description ?? undefined)}
+                                onclick={() => toggleRole(role)}
+                            >
+                                {role.name}
+                            </ToggleChip>
+                        {/each}
+                    </ChipGroup>
+                    {#if !allRoles.length}
+                        <div class="muted">No access roles defined yet.</div>
+                    {/if}
+
+                    {#if userRoles.length}
+                        <div class="assignments">
+                            {#each userRoles as assignment (assignment.id)}
+                                {@const expiryStatus =
+                                    getExpiryStatus(assignment)}
+                                <div
+                                    class="assignment"
+                                    class:expired={assignment.isExpired}
+                                >
+                                    <span class="assignment-name"
+                                        >{assignment.name}</span
+                                    >
+                                    {#if assignment.isExpired}
+                                        <StatusPill tone="danger">
+                                            Expired
+                                        </StatusPill>
+                                        {#if assignment.expiresAt}
+                                            <span class="assignment-meta">
+                                                <RelativeDate
+                                                    date={assignment.expiresAt}
+                                                />
+                                            </span>
+                                        {/if}
+                                    {:else}
+                                        <span
+                                            class="assignment-meta {expiryStatus.class ===
+                                            'text-danger'
+                                                ? 'danger'
+                                                : expiryStatus.class ===
+                                                    'text-warning'
+                                                  ? 'warn'
+                                                  : ''}"
+                                        >
+                                            {expiryStatus.text}
+                                        </span>
+                                        {#if assignment.grantedAt}
+                                            <span
+                                                class="assignment-meta"
+                                                title={new Date(
+                                                    assignment.grantedAt,
+                                                ).toLocaleString()}
+                                            >
+                                                · granted
+                                                <RelativeDate
+                                                    date={new Date(
+                                                        assignment.grantedAt,
+                                                    )}
+                                                />
+                                            </span>
+                                        {/if}
+                                    {/if}
+                                    {#if assignment.isActive}
+                                        <button
+                                            type="button"
+                                            class="btn btn-ghost btn-sm ms-auto"
+                                            onclick={() =>
+                                                openExpiryModal(assignment)}
+                                        >
+                                            <Clock size={14} />
+                                            Expiry
+                                        </button>
+                                    {/if}
+                                </div>
+                            {/each}
+                        </div>
+                    {/if}
+                </Section>
+
+                <Section
+                    id="admin-roles"
+                    title="Admin roles"
+                    description="Grant access to this admin UI."
+                >
+                    <ChipGroup>
+                        {#each allAdminRoles as role (role.id)}
+                            <ToggleChip
+                                active={!!adminRoleIsAllowed[role.id]}
+                                disabled={!$adminPermissions.adminRolesManage}
+                                title={role.description || undefined}
+                                onclick={() => toggleAdminRole(role)}
+                            >
+                                {role.name}
+                            </ToggleChip>
+                        {/each}
+                    </ChipGroup>
+                    {#if !allAdminRoles.length}
+                        <div class="muted">No admin roles defined yet.</div>
+                    {/if}
+                    {#if allAdminRoles.some(r => adminRoleIsAllowed[r.id])}
+                        <div class="assignments">
+                            {#each allAdminRoles.filter(
+                                r => adminRoleIsAllowed[r.id],
+                            ) as role (role.id)}
+                                <div class="assignment">
+                                    <span class="assignment-name"
+                                        >{role.name}</span
+                                    >
+                                    <span class="ms-auto">
+                                        <AdminRolePermissionsBadge {role} />
+                                    </span>
+                                </div>
+                            {/each}
+                        </div>
+                    {/if}
+                </Section>
+
                 {#if $adminPermissions.usersEdit && user.credentialPolicy}
-                    <Section id="credentials" title="Credentials" hideHeading>
+                    <Section
+                        id="credentials"
+                        title="Sign-in methods"
+                        description="Credentials this user can authenticate with."
+                    >
                         <CredentialEditor
                             userId={user.id}
                             username={user.username}
@@ -384,155 +541,8 @@
                     </Section>
                 {/if}
 
-                <Section id="roles" title="Access roles">
-                    <div class="list-group list-group-flush">
-                        {#each allRoles as role (role.id)}
-                            {@const activeAssignment = userRoles.find(
-                                ur => ur.id === role.id && ur.isActive,
-                            )}
-                            {@const expiredAssignment = userRoles.find(
-                                ur => ur.id === role.id && ur.isExpired,
-                            )}
-                            {@const isActive = !!activeAssignment}
-                            {@const isExpired =
-                                !!expiredAssignment && !isActive}
-                            {@const assignment =
-                                activeAssignment ?? expiredAssignment}
-                            {@const expiryStatus = assignment
-                                ? getExpiryStatus(assignment)
-                                : null}
-                            <div
-                                class="list-group-item d-flex align-items-center justify-content-between {isExpired
-                                    ? 'opacity-75'
-                                    : ''}"
-                            >
-                                <div class="d-flex align-items-center gap-3">
-                                    <Input
-                                        id="role-{role.id}"
-                                        class="mb-0"
-                                        type="switch"
-                                        on:change={() => toggleRole(role)}
-                                        checked={isActive}
-                                    />
-                                    <div>
-                                        <div
-                                            class="{isExpired
-                                                ? 'text-decoration-line-through text-muted'
-                                                : ''}"
-                                        >
-                                            {role.name}
-                                        </div>
-                                        {#if isActive && activeAssignment}
-                                            <div
-                                                class="d-flex gap-2 align-items-center flex-wrap"
-                                            >
-                                                <small
-                                                    class={expiryStatus?.class ??
-                                                        ''}
-                                                >
-                                                    {expiryStatus?.text ?? ''}
-                                                </small>
-                                                {#if activeAssignment.grantedAt}
-                                                    <small
-                                                        class="text-muted"
-                                                        title={new Date(
-                                                            activeAssignment.grantedAt,
-                                                        ).toLocaleString()}
-                                                    >
-                                                        &bull;
-                                                        <RelativeDate
-                                                            date={new Date(
-                                                                activeAssignment.grantedAt,
-                                                            )}
-                                                        />
-                                                    </small>
-                                                {/if}
-                                            </div>
-                                        {:else if isExpired &&
-                                            expiredAssignment}
-                                            <div
-                                                class="d-flex gap-2 align-items-center flex-wrap"
-                                            >
-                                                <small class="text-danger">
-                                                    <span
-                                                        class="badge bg-danger bg-opacity-10 text-danger"
-                                                    >
-                                                        Expired
-                                                    </span>
-                                                </small>
-                                                {#if expiredAssignment.expiresAt}
-                                                    <small class="text-muted">
-                                                        <RelativeDate
-                                                            date={expiredAssignment.expiresAt}
-                                                        />
-                                                    </small>
-                                                {/if}
-                                            </div>
-                                        {:else if role.description}
-                                            <small class="text-muted"
-                                                >{role.description}</small
-                                            >
-                                        {/if}
-                                    </div>
-                                </div>
-                                <div class="d-flex gap-2">
-                                    {#if isActive && activeAssignment}
-                                        <Button
-                                            id="options-button-{role.id}"
-                                            color="link"
-                                            on:click={() =>
-                                                openExpiryModal(
-                                                    activeAssignment,
-                                                )}
-                                        >
-                                            <Fa icon={faWrench} />
-                                        </Button>
-                                        <Tooltip
-                                            target="options-button-{role.id}"
-                                            delay="500"
-                                        >
-                                            Options
-                                        </Tooltip>
-                                    {/if}
-                                </div>
-                            </div>
-                        {/each}
-                    </div>
-                </Section>
-
-                <Section id="admin-roles" title="Admin roles">
-                    <div class="list-group list-group-flush">
-                        {#each allAdminRoles as role (role.id)}
-                            <label
-                                for="admin-role-{role.id}"
-                                class="list-group-item list-group-item-action d-flex align-items-center"
-                            >
-                                <Input
-                                    id="admin-role-{role.id}"
-                                    class="mb-0 me-2"
-                                    type="switch"
-                                    on:change={() => toggleAdminRole(role)}
-                                    disabled={!$adminPermissions.adminRolesManage}
-                                    checked={adminRoleIsAllowed[role.id]}
-                                />
-                                <div>
-                                    <div>{role.name}</div>
-                                    {#if role.description}
-                                        <small class="text-muted"
-                                            >{role.description}</small
-                                        >
-                                    {/if}
-                                </div>
-                                <span class="ms-auto">
-                                    <AdminRolePermissionsBadge {role} />
-                                </span>
-                            </label>
-                        {/each}
-                    </div>
-                </Section>
-
                 <Section id="traffic" title="Network">
-                    <FormGroup class="mb-3">
+                    <FormGroup class="mb-0">
                         <label for="rateLimitBytesPerSecond">
                             Global bandwidth limit
                         </label>
@@ -553,49 +563,43 @@
                         use:link
                         class="btn btn-secondary"
                     >
+                        <ScrollText size={15} />
                         Audit log
                     </a>
                 {/snippet}
-
-                <AsyncButton
-                    color="primary"
-                    click={update}
-                    disabled={!$adminPermissions.usersEdit}
-                >
-                    Update
-                </AsyncButton>
 
                 <AsyncButton
                     color="danger"
                     click={remove}
                     disabled={!$adminPermissions.usersDelete}
                 >
-                    Remove
+                    Delete user
+                </AsyncButton>
+
+                <AsyncButton
+                    color="primary"
+                    click={update}
+                    disabled={!$adminPermissions.usersEdit}
+                >
+                    Save changes
                 </AsyncButton>
             </StickyActionBar>
         {/if}
     </Loadable>
 </div>
 
-<style>
-    .user-page-wrapper {
-        display: flex;
-        flex-direction: column;
-        height: 100%;
-    }
-
-    .user-form {
-        flex: 1;
-        min-height: 0;
-    }
-</style>
-
 <!-- Expiry Modal -->
-<Modal isOpen={showExpiryModal} toggle={() => (showExpiryModal = false)}>
-    <ModalHeader> Edit assignment: {editingRole?.name} </ModalHeader>
+<Modal
+    class="wg-config"
+    isOpen={showExpiryModal}
+    toggle={() => (showExpiryModal = false)}
+>
+    <ModalHeader toggle={() => (showExpiryModal = false)}>
+        Role expiry: {editingRole?.name}
+    </ModalHeader>
     <ModalBody>
         <!-- Quick expiry presets -->
-        <FormGroup floating label="Expiry date">
+        <FormGroup floating label="Expires">
             <Input
                 type="select"
                 bind:value={selectedExpiryPreset}
@@ -639,3 +643,106 @@
         </AsyncButton>
     </ModalFooter>
 </Modal>
+
+<style lang="scss">
+    .user-page {
+        display: flex;
+        flex-direction: column;
+        max-width: 780px;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .back-link {
+        align-self: flex-start;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        margin-bottom: 0.75rem;
+        color: var(--wg-muted);
+        font: 500 14px var(--wg-sans);
+        text-decoration: none !important;
+
+        &:hover {
+            color: var(--wg-text);
+        }
+    }
+
+    .user-head {
+        display: flex;
+        align-items: flex-start;
+        gap: 14px;
+
+        :global(.avatar) {
+            margin-top: 0;
+        }
+    }
+
+    .user-head-text {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .general-grid {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 12px;
+
+        > :global(.form-floating) {
+            flex: 1 1 240px;
+            min-width: 0;
+        }
+
+        :global(.ldap-toggle) {
+            height: 40px;
+        }
+    }
+
+    .muted {
+        font-size: 13px;
+        color: var(--wg-muted);
+    }
+
+    .assignments {
+        border: 1px solid var(--wg-line);
+        border-radius: 12px;
+        overflow: hidden;
+    }
+
+    .assignment {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        min-height: 48px;
+        padding: 8px 14px;
+        border-bottom: 1px solid var(--wg-line);
+
+        &:last-child {
+            border-bottom: 0;
+        }
+
+        &.expired .assignment-name {
+            color: var(--wg-muted);
+            text-decoration: line-through;
+        }
+    }
+
+    .assignment-name {
+        font: 500 13px var(--wg-mono);
+    }
+
+    .assignment-meta {
+        font-size: 12px;
+        color: var(--wg-muted);
+
+        &.warn {
+            color: var(--wg-warn);
+        }
+
+        &.danger {
+            color: var(--wg-danger);
+        }
+    }
+</style>

@@ -1,5 +1,7 @@
 <script lang="ts">
-    import { Alert, Button, Form, FormGroup } from '@sveltestrap/sveltestrap'
+    import { ArrowLeft } from '@lucide/svelte'
+    import { Alert, Button, FormGroup } from '@sveltestrap/sveltestrap'
+    import Segmented from 'admin/config/ui/Segmented.svelte'
     import {
         api,
         RdpTargetCompression,
@@ -8,17 +10,44 @@
         type TargetOptions,
         TlsMode,
     } from 'admin/lib/api'
+    import Section from 'admin/lib/Section.svelte'
     import { adminPermissions } from 'admin/lib/store'
     import { stringifyError } from 'common/errors'
+    import StickyActionBar from 'common/StickyActionBar.svelte'
+    import { kindIcon, kindLabel } from 'common/ui/kinds'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import { TargetKind } from 'gateway/lib/api'
+    import { serverInfo } from 'gateway/lib/store'
     import { onMount } from 'svelte'
-    import { replace } from 'svelte-spa-router'
+    import { link, replace } from 'svelte-spa-router'
+    import FieldGrid from './FieldGrid.svelte'
+    import { KIND_CHOICES } from './kindChoices'
 
     interface Props {
         params: { kind: string }
     }
 
     let { params }: Props = $props()
+
+    const kindOptions = KIND_CHOICES.map(k => ({
+        value: k.value,
+        label: kindLabel(k.value),
+        icon: kindIcon(k.value),
+    }))
+    const kindChoice = $derived(KIND_CHOICES.find(k => k.value === params.kind))
+    const nameHint = $derived.by(() => {
+        const example = `${$serverInfo?.username ?? 'alice'}:${name || 'target'}`
+        if (params.kind === TargetKind.Ssh) {
+            return `Used in SSH usernames, e.g. ${example}`
+        }
+        if (
+            params.kind === TargetKind.MySql ||
+            params.kind === TargetKind.Postgres
+        ) {
+            return `Used in database usernames, e.g. ${example}`
+        }
+        return undefined
+    })
 
     let error: string | null = $state(null)
     let name = $state('')
@@ -140,52 +169,102 @@
     })
 </script>
 
-<div class="container-max-md">
+<div class="create-target">
+    <PageHeader
+        title="Add a target"
+        subtitle="You can configure the connection and access after creating it."
+    >
+        {#snippet back()}
+            <a href="/config/targets" use:link>
+                <ArrowLeft size={16} />
+                Target configuration
+            </a>
+        {/snippet}
+    </PageHeader>
+
     {#if !$adminPermissions.targetsCreate}
-        <Alert color="warning"
-            >You do not have permission to create targets.</Alert
-        >
+        <Alert color="warning">
+            You do not have permission to create targets.
+        </Alert>
     {/if}
     {#if error}
         <Alert color="danger">{error}</Alert>
     {/if}
 
-    <div class="page-summary-bar">
-        <h1>add a target</h1>
-    </div>
-
-    <div class="narrow-page">
-        <Form
-            on:submit={e => {
-                create()
-                e.preventDefault()
-            }}
-        >
-            <!-- Defualt button for key handling -->
-            <Button class="d-none" type="submit"></Button>
-
-            <FormGroup floating label="Name">
-                <!-- svelte-ignore a11y_autofocus -->
-                <input
-                    class="form-control"
-                    autofocus
-                    required
-                    bind:value={name}
-                >
-            </FormGroup>
-
-            {#if groups.length > 0}
-                <FormGroup floating label="Group">
-                    <select class="form-control" bind:value={selectedGroupId}>
-                        <option value={undefined}>No group</option>
-                        {#each groups as group (group.id)}
-                            <option value={group.id}>{group.name}</option>
-                        {/each}
-                    </select>
-                </FormGroup>
+    <form
+        onsubmit={e => {
+            e.preventDefault()
+            create()
+        }}
+    >
+        <Section id="kind" title="Type">
+            <Segmented
+                options={kindOptions}
+                value={params.kind as TargetKind}
+                onchange={kind => replace(`/config/targets/create/${kind}`)}
+                ariaLabel="Target type"
+            />
+            {#if kindChoice}
+                <div class="kind-hint">{kindChoice.description}</div>
+            {:else}
+                <div class="kind-hint">Choose a target type.</div>
             {/if}
+        </Section>
 
-            <Button color="primary" type="submit">Create target</Button>
-        </Form>
-    </div>
+        <Section id="general" title="General">
+            <FieldGrid min={220}>
+                <FormGroup floating label="Name">
+                    <!-- svelte-ignore a11y_autofocus -->
+                    <input
+                        class="form-control mono"
+                        autofocus
+                        required
+                        bind:value={name}
+                    >
+                    {#if nameHint}
+                        <small class="form-text">{nameHint}</small>
+                    {/if}
+                </FormGroup>
+
+                {#if groups.length > 0}
+                    <FormGroup floating label="Group">
+                        <select
+                            class="form-control"
+                            bind:value={selectedGroupId}
+                        >
+                            <option value={undefined}>No group</option>
+                            {#each groups as group (group.id)}
+                                <option value={group.id}>{group.name}</option>
+                            {/each}
+                        </select>
+                    </FormGroup>
+                {/if}
+            </FieldGrid>
+        </Section>
+
+        <StickyActionBar>
+            <a class="btn btn-secondary" href="/config/targets" use:link>
+                Cancel
+            </a>
+            <Button
+                color="primary"
+                type="submit"
+                disabled={!$adminPermissions.targetsCreate || !kindChoice}
+            >
+                Create target
+            </Button>
+        </StickyActionBar>
+    </form>
 </div>
+
+<style lang="scss">
+    .create-target {
+        max-width: 780px;
+        min-width: 0;
+    }
+
+    .kind-hint {
+        font-size: 14px;
+        color: var(--wg-muted);
+    }
+</style>

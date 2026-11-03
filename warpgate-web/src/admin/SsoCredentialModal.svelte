@@ -3,11 +3,11 @@
         Alert,
         Button,
         Form,
-        FormGroup,
         Input,
         Modal,
         ModalBody,
         ModalFooter,
+        ModalHeader,
     } from '@sveltestrap/sveltestrap'
     import Loadable from 'common/Loadable.svelte'
     import { api } from 'gateway/lib/api'
@@ -39,6 +39,7 @@
 </script>
 
 <Modal
+    class="wg-config"
     toggle={_cancel}
     {isOpen}
     on:open={() => {
@@ -48,6 +49,9 @@
         }
     }}
 >
+    <ModalHeader toggle={_cancel}>
+        {instance ? 'Edit single sign-on' : 'Link single sign-on'}
+    </ModalHeader>
     <Form
         {validated}
         on:submit={e => {
@@ -56,32 +60,58 @@
         }}
     >
         <ModalBody>
-            <FormGroup floating label="E-mail">
-                <Input type="email" required bind:value={email} />
-            </FormGroup>
+            <div class="fields">
+                <div class="field">
+                    <label class="form-label" for="sso-email-input">
+                        E-mail
+                    </label>
+                    <Input
+                        id="sso-email-input"
+                        type="email"
+                        required
+                        placeholder="alice@example.com"
+                        bind:value={email}
+                    />
+                </div>
 
-            <Loadable promise={api.getSsoProviders()}>
-                {#snippet children(providers)}
-                    {#if !providers.length}
-                        <Alert color="warning">
-                            You don't have any SSO providers configured. Add
-                            them to your config file first.
-                        </Alert>
-                    {/if}
-                    <FormGroup floating label="SSO provider" spacing="0">
-                        <Input bind:value={provider} type="select">
-                            <option value={null} selected>Any</option>
-                            {#each providers as provider (provider.name)}
-                                <option value={provider.name}>
-                                    {provider.label ?? provider.name}
-                                </option>
-                            {/each}
-                        </Input>
-                    </FormGroup>
-                {/snippet}
-            </Loadable>
+                <Loadable promise={api.getSsoProviders()}>
+                    {#snippet children(providers)}
+                        {#if !providers.length}
+                            <Alert color="warning" class="mb-0">
+                                You don't have any SSO providers configured. Add
+                                them to your config file first.
+                            </Alert>
+                        {/if}
+                        <div class="field">
+                            <label class="form-label" for="sso-provider-input">
+                                SSO provider
+                            </label>
+                            <Input
+                                id="sso-provider-input"
+                                bind:value={provider}
+                                type="select"
+                            >
+                                <option value={null} selected>Any</option>
+                                {#each providers as provider (provider.name)}
+                                    <option value={provider.name}>
+                                        {provider.label ?? provider.name}
+                                    </option>
+                                {/each}
+                            </Input>
+                        </div>
+                    {/snippet}
+                </Loadable>
+            </div>
         </ModalBody>
         <ModalFooter>
+            <Button
+                type="button"
+                class="modal-button"
+                color="secondary"
+                on:click={_cancel}
+            >
+                Cancel
+            </Button>
             <Button
                 type="submit"
                 color="primary"
@@ -90,10 +120,24 @@
             >
                 Save
             </Button>
-
-            <Button class="modal-button" color="secondary" on:click={_cancel}>
-                Cancel
-            </Button>
         </ModalFooter>
     </Form>
 </Modal>
+
+<style>
+    .fields {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .field :global(.form-label) {
+        margin: 0;
+    }
+</style>

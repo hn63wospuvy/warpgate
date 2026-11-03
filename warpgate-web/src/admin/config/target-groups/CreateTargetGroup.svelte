@@ -1,11 +1,13 @@
 <script lang="ts">
-    import { Alert, FormGroup, Input, Label } from '@sveltestrap/sveltestrap'
+    import { ArrowLeft } from '@lucide/svelte'
+    import { Alert } from '@sveltestrap/sveltestrap'
     import { api, type BootstrapThemeColor } from 'admin/lib/api'
     import AsyncButton from 'common/AsyncButton.svelte'
     import { stringifyError } from 'common/errors'
-    import GroupColorIcon from 'common/GroupColorIcon.svelte'
+    import StickyActionBar from 'common/StickyActionBar.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import { link, replace } from 'svelte-spa-router'
-    import { VALID_CHOICES } from './common'
+    import GroupFields from './GroupFields.svelte'
 
     let name = $state('')
     let description = $state('')
@@ -37,10 +39,15 @@
     }
 </script>
 
-<div class="container-max-md">
-    <div class="page-summary-bar">
-        <h1>add a target group</h1>
-    </div>
+<div class="group-page">
+    <PageHeader title="Add a target group">
+        {#snippet back()}
+            <a href="/config/target-groups" use:link>
+                <ArrowLeft size={16} />
+                Target groups
+            </a>
+        {/snippet}
+    </PageHeader>
 
     {#if error}
         <Alert color="danger">{error}</Alert>
@@ -52,59 +59,20 @@
             save()
         }}
     >
-        <FormGroup>
-            <Label for="name">Name</Label>
-            <Input id="name" bind:value={name} required />
-        </FormGroup>
+        <GroupFields bind:name bind:description bind:color />
 
-        <FormGroup>
-            <Label for="description">Description</Label>
-            <Input id="description" type="textarea" bind:value={description} />
-        </FormGroup>
-
-        <FormGroup>
-            <Label for="color">Color</Label>
-            <small class="form-text text-muted">
-                Optional theme color for visual organization
-            </small>
-            <div class="color-picker">
-                {#each VALID_CHOICES as value (value)}
-                    <button
-                        type="button"
-                        class="btn btn-secondary"
-                        class:active={color === value}
-                        onclick={e => {
-                            e.preventDefault()
-                            color = value
-                        }}
-                        title={value || 'None'}
-                    >
-                        <GroupColorIcon color={value} />
-                        <span>{value || 'None'}</span>
-                    </button>
-                {/each}
-            </div>
-        </FormGroup>
-
-        <div class="d-flex gap-2 mt-5">
-            <AsyncButton click={save} color="primary">Create</AsyncButton>
+        <StickyActionBar>
             <a class="btn btn-secondary" href="/config/target-groups" use:link>
                 Cancel
             </a>
-        </div>
+            <AsyncButton click={save} color="primary">Create group</AsyncButton>
+        </StickyActionBar>
     </form>
 </div>
 
-<style lang="scss">
-    .color-picker {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.5rem;
-
-        > button {
-            display: flex;
-            align-items: center;
-            gap: 0.5rem;
-        }
+<style>
+    .group-page {
+        max-width: 780px;
+        min-width: 0;
     }
 </style>

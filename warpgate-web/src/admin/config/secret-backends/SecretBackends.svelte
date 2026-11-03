@@ -1,5 +1,6 @@
 <script lang="ts">
-    import { Alert, Badge, Button } from '@sveltestrap/sveltestrap'
+    import { Pencil, Plus, Trash2, Vault } from '@lucide/svelte'
+    import { Alert } from '@sveltestrap/sveltestrap'
     import {
         api,
         type CheckHealthResponse,
@@ -11,9 +12,13 @@
     import { stringifyError } from 'common/errors'
     import ItemList, { type PaginatedResponse } from 'common/ItemList.svelte'
     import { invalidateSecretBackends } from 'common/SecretRefInput.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
     import { from, map, type Observable } from 'rxjs'
     import { SvelteMap } from 'svelte/reactivity'
     import firstBy from 'thenby'
+    import ListSurface from '../ui/ListSurface.svelte'
+    import StatusPill from '../ui/StatusPill.svelte'
+    import Tag from '../ui/Tag.svelte'
     import SecretBackendModal from './SecretBackendModal.svelte'
 
     let error: string | undefined = $state()
@@ -97,79 +102,114 @@
     }
 </script>
 
-<div class="page-summary-bar">
-    <h1>secret backends</h1>
-    {#if $adminPermissions.configEdit}
-        <Button class="ms-auto" color="primary" onclick={openCreate}>
-            Add a secret backend
-        </Button>
+<div class="secret-backends-page">
+    <PageHeader
+        title="Secret backends"
+        subtitle="Vault / OpenBao connections for referencing passwords and private keys."
+    >
+        {#snippet actions()}
+            {#if $adminPermissions.configEdit}
+                <button
+                    type="button"
+                    class="btn btn-primary"
+                    onclick={openCreate}
+                >
+                    <Plus size={16} />
+                    Add secret backend
+                </button>
+            {/if}
+        {/snippet}
+    </PageHeader>
+
+    {#if error}
+        <Alert color="danger">{error}</Alert>
     {/if}
+
+    <ListSurface>
+        {#key gen}
+            <ItemList {load} showSearch={false}>
+                {#snippet item(backend)}
+                    {@const probe = health.get(backend.id)}
+                    <div class="list-group-item">
+                        <div class="row-lead">
+                            <div class="row-tile">
+                                <Vault size={16} />
+                            </div>
+                            <div class="row-text">
+                                <span class="row-title mono"
+                                    >{backend.name}</span
+                                >
+                                <span class="row-sub" title={backend.address}>
+                                    {backend.address}
+                                    {#if backend.namespace}
+                                        · namespace {backend.namespace}
+                                    {/if}
+                                    · {backend.auth.method}
+                                </span>
+                                {#if probe?.error}
+                                    <span class="probe-error"
+                                        >{probe.error}</span
+                                    >
+                                {/if}
+                            </div>
+                        </div>
+                        <Tag>{backend.backendType}</Tag>
+                        {#if probe?.error}
+                            <StatusPill tone="danger" title={probe.error}>
+                                Unhealthy
+                            </StatusPill>
+                        {:else if probe}
+                            <StatusPill tone="ok">Healthy</StatusPill>
+                        {:else}
+                            <StatusPill>Checking…</StatusPill>
+                        {/if}
+                        {#if $adminPermissions.configEdit}
+                            <div class="row-end">
+                                <button
+                                    type="button"
+                                    class="btn btn-ghost btn-sm"
+                                    onclick={() => openEdit(backend)}
+                                >
+                                    <Pencil size={14} />
+                                    Edit
+                                </button>
+                                <button
+                                    type="button"
+                                    class="btn btn-danger btn-sm"
+                                    onclick={() => remove(backend)}
+                                >
+                                    <Trash2 size={14} />
+                                    Delete
+                                </button>
+                            </div>
+                        {/if}
+                    </div>
+                {/snippet}
+                {#snippet empty()}
+                    <EmptyState
+                        title="None yet"
+                        hint="Secret backends let you reference passwords and private keys from Vault / OpenBao"
+                    />
+                {/snippet}
+            </ItemList>
+        {/key}
+    </ListSurface>
 </div>
-
-{#if error}
-    <Alert color="danger">{error}</Alert>
-{/if}
-
-{#key gen}
-    <ItemList {load} showSearch={false}>
-        {#snippet item(backend)}
-            {const probe = $derived(health.get(backend.id))}
-            <div class="list-group-item px-0">
-                <div class="d-flex align-items-center gap-2">
-                    <strong>{backend.name}</strong>
-                    <Badge color="secondary">{backend.backendType}</Badge>
-                    {#if probe?.error}
-                        <Badge color="danger" title={probe.error}>
-                            Unhealthy
-                        </Badge>
-                    {:else if probe}
-                        <Badge color="success">Healthy</Badge>
-                    {/if}
-                    {#if $adminPermissions.configEdit}
-                        <Button
-                            class="ms-auto"
-                            color="link px-0"
-                            onclick={e => {
-                                e.preventDefault()
-                                openEdit(backend)
-                            }}
-                        >
-                            Edit
-                        </Button>
-                        <Button
-                            class="ms-3"
-                            color="link px-0"
-                            onclick={e => {
-                                e.preventDefault()
-                                remove(backend)
-                            }}
-                        >
-                            Delete
-                        </Button>
-                    {/if}
-                </div>
-                <div class="text-muted small">
-                    {backend.address}
-                    {#if backend.namespace}
-                        · namespace {backend.namespace}
-                    {/if}
-                    · {backend.auth.method}
-
-                    {#if probe?.error}
-                        <span class="text-danger">· {probe.error}</span>
-                    {/if}
-                </div>
-            </div>
-        {/snippet}
-        {#snippet empty()}
-            <EmptyState
-                title="None yet"
-                hint="Secret backends let you reference passwords and private keys from Vault / OpenBao"
-            />
-        {/snippet}
-    </ItemList>
-{/key}
 
 {#if modalOpen}
     <SecretBackendModal bind:isOpen={modalOpen} instance={editing} {save} />
 {/if}
+
+<style>
+    .secret-backends-page {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .probe-error {
+        font-size: 12px;
+        color: var(--wg-danger);
+        overflow-wrap: anywhere;
+    }
+</style>

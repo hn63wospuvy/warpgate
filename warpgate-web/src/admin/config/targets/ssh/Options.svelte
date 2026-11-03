@@ -1,12 +1,14 @@
 <script lang="ts">
-    import { faExternalLink } from '@fortawesome/free-solid-svg-icons'
-    import { Alert, FormGroup, Input } from '@sveltestrap/sveltestrap'
+    import { ExternalLink } from '@lucide/svelte'
+    import { FormGroup, Input } from '@sveltestrap/sveltestrap'
+    import Segmented from 'admin/config/ui/Segmented.svelte'
     import {
         api,
         type SSHClientKey,
         type Target,
         type TargetOptionsTargetSSHOptions,
     } from 'admin/lib/api'
+    import Section from 'admin/lib/Section.svelte'
     import { adminPermissions } from 'admin/lib/store'
     import SecretRefInput, {
         loadSecretBackends,
@@ -14,9 +16,10 @@
     import { TargetKind } from 'gateway/lib/api'
     import { serverInfo } from 'gateway/lib/store'
     import { untrack } from 'svelte'
-    import Fa from 'svelte-fa'
+    import FieldGrid from '../FieldGrid.svelte'
     import CertificateOptions from './CertificateOptions.svelte'
     import TargetSshHostKeyChecker from './KeyChecker.svelte'
+    import OwnPublicKeys from './OwnPublicKeys.svelte'
 
     interface Props {
         id: string
@@ -29,6 +32,17 @@
     let hostKeyCheckInvalidated = $state(false)
     let sshTargets = $state<Target[]>([])
     let clientKeys = $state<SSHClientKey[]>([])
+    let keyChecker: TargetSshHostKeyChecker | undefined = $state()
+
+    /** Runs the host key check (which connects to the target), if possible */
+    export function checkHostKey(): Promise<void> | undefined {
+        return keyChecker?.check()
+    }
+
+    /** False when unsaved host/port edits make a check meaningless */
+    export function canCheckHostKey(): boolean {
+        return !!keyChecker && !hostKeyCheckInvalidated
+    }
 
     api.getSshOwnKeys().then(keys => {
         clientKeys = keys
@@ -89,36 +103,33 @@
             clientKeySelectValue = keyId ?? ''
         })
     })
+
+    type AuthKind = TargetOptionsTargetSSHOptions['auth']['kind']
+
+    const authKinds = $derived([
+        { value: 'PublicKey' as AuthKind, label: 'Public key' },
+        { value: 'Password' as AuthKind, label: 'Password' },
+        ...(hasSecretBackends || options.auth.kind === 'Certificate'
+            ? [{ value: 'Certificate' as AuthKind, label: 'Certificate' }]
+            : []),
+        ...($serverInfo?.runningOnEc2 || options.auth.kind === 'IamRole'
+            ? [{ value: 'IamRole' as AuthKind, label: 'IAM role' }]
+            : []),
+    ])
 </script>
 
-<h4 class="mt-4">Connection</h4>
-
-<div class="row">
-    {#if sshTargets.length}
-        <div class="col">
-            <FormGroup floating label="Jump host">
-                <select class="form-control" bind:value={jumpHostSelectValue}>
-                    <option value="">Direct connection</option>
-                    {#each sshTargets as target (target.id)}
-                        <option value={target.id}>{target.name}</option>
-                    {/each}
-                </select>
-            </FormGroup>
-        </div>
-    {/if}
-    <div class="col" style="flex-grow: 2">
-        <FormGroup floating label="Target host">
+<Section id="connection" title="Connection">
+    <FieldGrid>
+        <FormGroup floating label="Host" class="wide">
             <input
-                class="form-control"
+                class="form-control mono"
                 bind:value={options.host}
                 onchange={() => (hostKeyCheckInvalidated = true)}
             >
         </FormGroup>
-    </div>
-    <div class="col">
-        <FormGroup floating label="Target port">
+        <FormGroup floating label="Port">
             <input
-                class="form-control"
+                class="form-control mono"
                 type="number"
                 bind:value={options.port}
                 min="1"
@@ -127,68 +138,88 @@
                 onchange={() => (hostKeyCheckInvalidated = true)}
             >
         </FormGroup>
-    </div>
-</div>
-
-{#if $adminPermissions.targetsEdit}
-    <div class="mb-3">
-        {#if !hostKeyCheckInvalidated}
-            <TargetSshHostKeyChecker {id} {options} />
-        {:else}
-            <Alert color="secondary">
-                Save changes to see the host key validation status
-            </Alert>
-        {/if}
-    </div>
-{/if}
-
-<h4 class="mt-4">Authentication</h4>
-
-<FormGroup floating label="Username">
-    <input
-        class="form-control"
-        placeholder="Use the currently logged in user's name"
-        bind:value={options.username}
-    >
-</FormGroup>
-
-<div class="d-flex">
-    <FormGroup floating label="Authenticate using" class="w-100">
-        <select bind:value={options.auth.kind} class="form-control">
-            <option value="PublicKey">Warpgate's own private keys</option>
-            <option value="Password">Password</option>
-            {#if hasSecretBackends || options.auth.kind === 'Certificate'}
-                <option value="Certificate">
-                    Certificate signed by a secret backend's SSH CA
-                </option>
-            {/if}
-            {#if $serverInfo?.runningOnEc2}
-                <option value="IamRole">IAM Role</option>
-            {/if}
-        </select>
-    </FormGroup>
-    {#if options.auth.kind === 'PublicKey'}
-        <FormGroup floating label="Key" class="w-100 ms-3">
-            <select class="form-control" bind:value={clientKeySelectValue}>
-                <option value="">Use default keys</option>
-                {#each clientKeys as key (key.id)}
-                    <option value={key.id}>
-                        {key.label}
-                        ({key.kind}){key.isDefault ? ' — default' : ''}
-                    </option>
-                {/each}
-            </select>
+        <FormGroup floating label="Username">
+            <input
+                class="form-control mono"
+                placeholder="Signed-in user's name"
+                bind:value={options.username}
+            >
         </FormGroup>
-        <a
-            class="btn btn-link mb-3 d-flex align-items-center"
-            href="/@warpgate/admin#/config/ssh"
-            target="_blank"
-        >
-            <Fa fw icon={faExternalLink} />
-        </a>
+        {#if sshTargets.length}
+            <FormGroup floating label="Jump host" class="wide">
+                <select class="form-control" bind:value={jumpHostSelectValue}>
+                    <option value="">Direct connection</option>
+                    {#each sshTargets as target (target.id)}
+                        <option value={target.id}>{target.name}</option>
+                    {/each}
+                </select>
+            </FormGroup>
+        {/if}
+    </FieldGrid>
+
+    {#if $adminPermissions.targetsEdit}
+        <div class="host-key">
+            <div class="wg-section-label">Host key</div>
+            {#if !hostKeyCheckInvalidated}
+                <TargetSshHostKeyChecker
+                    bind:this={keyChecker}
+                    {id}
+                    {options}
+                />
+            {:else}
+                <div class="muted-note">
+                    Save changes to see the host key validation status
+                </div>
+            {/if}
+        </div>
     {/if}
+
+    <Input
+        class="mb-0"
+        type="switch"
+        label="Allow insecure SSH algorithms (e.g. for older network devices)"
+        bind:checked={options.allowInsecureAlgos}
+    />
+</Section>
+
+<Section id="authentication" title="Authentication to target">
+    <Segmented
+        options={authKinds}
+        bind:value={options.auth.kind}
+        ariaLabel="Authentication method"
+    />
+
+    {#if options.auth.kind === 'PublicKey'}
+        <div class="key-select">
+            <FormGroup floating label="Key" class="flex-grow-1 mb-0">
+                <select class="form-control" bind:value={clientKeySelectValue}>
+                    <option value="">Use default keys</option>
+                    {#each clientKeys as key (key.id)}
+                        <option value={key.id}>
+                            {key.label}
+                            ({key.kind}){key.isDefault ? ' — default' : ''}
+                        </option>
+                    {/each}
+                </select>
+            </FormGroup>
+            <a
+                class="btn btn-secondary btn-icon"
+                href="/@warpgate/admin#/config/ssh"
+                target="_blank"
+                title="Manage Warpgate's SSH keys"
+                aria-label="Manage Warpgate's SSH keys"
+            >
+                <ExternalLink size={16} />
+            </a>
+        </div>
+        <OwnPublicKeys
+            keys={clientKeys}
+            keyId={clientKeySelectValue || undefined}
+        />
+    {/if}
+
     {#if options.auth.kind === 'Password'}
-        <div class="w-100 ms-3 d-flex align-items-center">
+        <div class="narrow">
             <SecretRefInput
                 bind:value={options.auth.password}
                 inlineLabel="Password"
@@ -201,17 +232,36 @@
             />
         </div>
     {/if}
-</div>
 
-{#if options.auth.kind === 'Certificate'}
-    <CertificateOptions bind:auth={options.auth} />
-{/if}
+    {#if options.auth.kind === 'Certificate'}
+        <CertificateOptions bind:auth={options.auth} />
+    {/if}
+</Section>
 
-<div class="d-flex">
-    <Input
-        class="mb-0 me-2"
-        type="switch"
-        label="Allow insecure SSH algorithms (e.g. for older network devices)"
-        bind:checked={options.allowInsecureAlgos}
-    />
-</div>
+<style lang="scss">
+    .host-key {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .muted-note {
+        font-size: 14px;
+        color: var(--wg-muted);
+    }
+
+    .key-select {
+        display: flex;
+        align-items: flex-end;
+        gap: 8px;
+
+        .btn {
+            height: 40px;
+            flex: none;
+        }
+    }
+
+    .narrow {
+        max-width: 480px;
+    }
+</style>

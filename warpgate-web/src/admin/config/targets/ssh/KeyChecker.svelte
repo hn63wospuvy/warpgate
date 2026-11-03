@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { Alert } from '@sveltestrap/sveltestrap'
+    import { CircleAlert, CircleDashed, LoaderCircle } from '@lucide/svelte'
     import {
         api,
         type CheckSshHostKeyResponseBody,
@@ -122,6 +122,11 @@
         }
     }
 
+    /** Fetches the remote host key (connecting to the target) and compares it */
+    export function check(): Promise<void> {
+        return checkRemoteHostKey()
+    }
+
     async function checkRemoteHostKey() {
         _state = {
             state: 'checking',
@@ -158,51 +163,63 @@
     }
 </script>
 
-<div class="d-flex host-key-status">
-    {#if _state.state === 'initializing'}
-        <Alert color="secondary">Looking for trusted keys...</Alert>
-    {/if}
-
-    {#if _state.state === 'not-checked'}
-        <Alert color="secondary">
-            {#if _state.hasTrustedKeys}
-                There is a saved trusted key
-            {:else}
-                There are no trusted host keys yet
-            {/if}
-        </Alert>
-    {/if}
-
-    {#if _state.state === 'checking'}
-        {#if _state.previousResult}
-            <KeyCheckerResult result={_state.previousResult} />
-        {:else}
-            <Alert color="secondary">Retrieving remote host key...</Alert>
+<div class="host-key-status">
+    <div class="result">
+        {#if _state.state === 'initializing'}
+            <div class="line">
+                <LoaderCircle size={16} class="spin" />
+                Looking for trusted keys…
+            </div>
         {/if}
-    {/if}
 
-    {#if _state.state === 'ready'}
-        <KeyCheckerResult result={_state.result} />
-    {/if}
+        {#if _state.state === 'not-checked'}
+            <div class="line">
+                <CircleDashed size={16} />
+                {#if _state.hasTrustedKeys}
+                    There is a saved trusted key
+                {:else}
+                    There are no trusted host keys yet
+                {/if}
+            </div>
+        {/if}
 
-    {#if _state.state === 'error'}
-        <Alert color="danger">{_state.error}</Alert>
-    {/if}
+        {#if _state.state === 'checking'}
+            {#if _state.previousResult}
+                <KeyCheckerResult result={_state.previousResult} />
+            {:else}
+                <div class="line">
+                    <LoaderCircle size={16} class="spin" />
+                    Retrieving remote host key…
+                </div>
+            {/if}
+        {/if}
+
+        {#if _state.state === 'ready'}
+            <KeyCheckerResult result={_state.result} />
+        {/if}
+
+        {#if _state.state === 'error'}
+            <div class="line danger">
+                <CircleAlert size={16} />
+                <span class="error">{_state.error}</span>
+            </div>
+        {/if}
+    </div>
 
     <div class="buttons">
         {#if _state.state === 'ready' && _state.result.state === 'key-unknown'}
-            <AsyncButton color="primary" click={trustRemoteKey}>
+            <AsyncButton color="primary" size="sm" click={trustRemoteKey}>
                 Trust
             </AsyncButton>
         {/if}
 
         {#if _state.state === 'ready' && _state.result.state === 'key-invalid'}
-            <AsyncButton color="danger" click={trustRemoteKey}>
+            <AsyncButton color="danger" size="sm" click={trustRemoteKey}>
                 Trust the new key
             </AsyncButton>
         {/if}
 
-        <AsyncButton color="secondary" click={checkRemoteHostKey}>
+        <AsyncButton color="secondary" size="sm" click={checkRemoteHostKey}>
             {#if _state.state === 'ready' ||
                 (_state.state === 'checking' && _state.previousResult)}
                 Recheck
@@ -215,26 +232,63 @@
 
 <style lang="scss">
     .host-key-status {
-        .buttons {
-            display: flex;
-            flex-direction: column;
-            flex-wrap: wrap;
-            align-items: stretch;
-            gap: 0.5rem;
-            flex-shrink: 0;
-            margin-left: 0.5rem;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        gap: 10px 12px;
+        padding: 12px 14px;
+        background: var(--wg-surface2);
+        border: 1px solid var(--wg-line);
+        border-radius: var(--wg-radius);
+    }
 
-            :global(.btn) {
-                flex: 1 0 auto;
-            }
+    .result {
+        flex: 1 1 260px;
+        min-width: 0;
+    }
+
+    .line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 30px;
+        font: 500 13px var(--wg-sans);
+        color: var(--wg-muted);
+
+        :global(svg) {
+            flex: none;
+        }
+
+        &.danger {
+            color: var(--wg-danger);
         }
     }
 
-    :global(.alert) {
+    .error {
         min-width: 0;
-        flex-grow: 1;
-        padding-top: 0.5rem;
-        padding-bottom: 0.5rem;
-        margin-bottom: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        flex: none;
+    }
+
+    .line :global(.spin) {
+        animation: kc-spin 1s linear infinite;
+    }
+
+    @keyframes kc-spin {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .line :global(.spin) {
+            animation: none;
+        }
     }
 </style>

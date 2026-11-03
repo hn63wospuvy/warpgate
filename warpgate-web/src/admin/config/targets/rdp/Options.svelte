@@ -6,7 +6,9 @@
         type TargetOptionsTargetRdpOptions,
     } from 'admin/lib/api'
     import HelpText from 'admin/lib/HelpText.svelte'
+    import Section from 'admin/lib/Section.svelte'
     import SecretRefInput from 'common/SecretRefInput.svelte'
+    import FieldGrid from '../FieldGrid.svelte'
 
     interface Props {
         id: string
@@ -17,18 +19,14 @@
     let { id, name, options = $bindable() }: Props = $props()
 </script>
 
-<h4 class="mt-4">Connection</h4>
-
-<div class="row">
-    <div class="col-8">
-        <FormGroup floating label="Target host">
-            <input class="form-control" bind:value={options.host}>
+<Section id="connection" title="Connection">
+    <FieldGrid>
+        <FormGroup floating label="Host" class="wide">
+            <input class="form-control mono" bind:value={options.host}>
         </FormGroup>
-    </div>
-    <div class="col-4">
-        <FormGroup floating label="Target port">
+        <FormGroup floating label="Port">
             <input
-                class="form-control"
+                class="form-control mono"
                 type="number"
                 bind:value={options.port}
                 min="1"
@@ -36,96 +34,120 @@
                 step="1"
             >
         </FormGroup>
+    </FieldGrid>
+</Section>
+
+<Section id="authentication" title="Authentication to target">
+    <FieldGrid>
+        <FormGroup floating label="Username">
+            <input class="form-control mono" bind:value={options.username}>
+        </FormGroup>
+        <FormGroup floating label="Domain (optional)">
+            <input class="form-control mono" bind:value={options.domain}>
+        </FormGroup>
+    </FieldGrid>
+
+    <div>
+        <FormGroup floating label="Kerberos KDC URL (optional)" class="mb-0">
+            <input
+                class="form-control mono"
+                bind:value={options.kdcUrl}
+                placeholder="tcp://dc.example.com:88"
+                pattern="(tcp|udp|https?)://.+"
+                maxlength="2048"
+            >
+        </FormGroup>
+        <HelpText class="mb-0">
+            Enables Kerberos authentication (required for Protected Users).
+            <code>tcp://</code>, <code>udp://</code> or a KDC proxy
+            <code>https://</code>
+            URL. Kerberos authentication requires that you use a DNS name for
+            the target address.
+        </HelpText>
     </div>
-</div>
 
-<h4 class="mt-4">Authentication</h4>
+    {#if options.auth.kind === 'Password'}
+        <div class="narrow">
+            <SecretRefInput
+                bind:value={options.auth.password}
+                inlineLabel="Password"
+                intendedUsage={{
+                    kind: 'Target',
+                    id,
+                    name,
+                }}
+            />
+        </div>
+    {/if}
 
-<FormGroup floating label="Username">
-    <input class="form-control" bind:value={options.username}>
-</FormGroup>
+    <div>
+        <Input
+            type="switch"
+            label="Interactive logon"
+            bind:checked={options.interactiveLogon}
+        />
+        <HelpText class="mb-0">
+            Shows the target's sign-in screen instead of logging on
+            automatically. The credentials above are still used for
+            network-level authentication.
+        </HelpText>
+    </div>
+</Section>
 
-<FormGroup floating label="Domain (optional)">
-    <input class="form-control" bind:value={options.domain}>
-</FormGroup>
+<Section id="rdp-tls" title="TLS">
+    <FormGroup floating label="Security level" class="mb-0">
+        <Input type="select" bind:value={options.tlsSecurity}>
+            <option value={RdpTlsSecurity.Tls12}>
+                Windows 2016 / 10+ (TLS 1.2)
+            </option>
+            <option value={RdpTlsSecurity.Tls12WithLegacyCiphers}>
+                Windows 2012 / 8+ (TLS 1.2 with legacy ciphers)
+            </option>
+            <option value={RdpTlsSecurity.Tls10Unsafe}>
+                Windows 2008 R2 or older (TLS 1.0 with unsafe ciphers)
+            </option>
+        </Input>
+    </FormGroup>
 
-<FormGroup floating label="Kerberos KDC URL (optional)">
-    <input
-        class="form-control"
-        bind:value={options.kdcUrl}
-        placeholder="tcp://dc.example.com:88"
-        pattern="(tcp|udp|https?)://.+"
-        maxlength="2048"
-    >
-</FormGroup>
-<HelpText>
-    Enables Kerberos authentication (required for Protected Users).
-    <code>tcp://</code>, <code>udp://</code> or a KDC proxy
-    <code>https://</code>
-    URL. Kerberos authentication requires that you use a DNS name for the target
-    address.
-</HelpText>
+    <div>
+        <Input
+            type="switch"
+            label="Verify certificate"
+            bind:checked={options.verifyTls}
+        />
+        <HelpText class="mb-0">
+            Typically, RDP servers use self-signed certificates, so this is off
+            by default.
+        </HelpText>
+    </div>
+</Section>
 
-{#if options.auth.kind === 'Password'}
-    <SecretRefInput
-        bind:value={options.auth.password}
-        inlineLabel="Password"
-        intendedUsage={{
-            kind: 'Target',
-            id,
-            name,
-        }}
-    />
-{/if}
+<Section id="rdp-quality" title="Quality">
+    <div>
+        <FormGroup
+            floating
+            label="Compression between Warpgate and target"
+            class="mb-0"
+        >
+            <Input type="select" bind:value={options.compression}>
+                <option value={RdpTargetCompression.Lossless}>Lossless</option>
+                <option value={RdpTargetCompression.Remotefx}>RemoteFX</option>
+                <option value={RdpTargetCompression.GraphicsPipeline}>
+                    Graphics pipeline (experimental)
+                </option>
+            </Input>
+        </FormGroup>
+        <HelpText class="mb-0">
+            If Warpgate and the RDP server are in the same network, lossless
+            compression will significantly improve image quality, even if the
+            client is connecting remotely. GNOME Remote Desktop and KDE KRDP
+            require the graphics pipeline.
+        </HelpText>
+    </div>
+</Section>
 
-<Input
-    type="switch"
-    label="Interactive logon"
-    bind:checked={options.interactiveLogon}
-/>
-<HelpText>
-    Shows the target's sign-in screen instead of logging on automatically. The
-    credentials above are still used for network-level authentication.
-</HelpText>
-
-<h4 class="mt-4">TLS</h4>
-
-<FormGroup floating label="Security level">
-    <Input type="select" bind:value={options.tlsSecurity}>
-        <option value={RdpTlsSecurity.Tls12}>
-            Windows 2016 / 10+ (TLS 1.2)
-        </option>
-        <option value={RdpTlsSecurity.Tls12WithLegacyCiphers}>
-            Windows 2012 / 8+ (TLS 1.2 with legacy ciphers)
-        </option>
-        <option value={RdpTlsSecurity.Tls10Unsafe}>
-            Windows 2008 R2 or older (TLS 1.0 with unsafe ciphers)
-        </option>
-    </Input>
-</FormGroup>
-
-<Input
-    type="switch"
-    label="Verify certificate"
-    bind:checked={options.verifyTls}
-/>
-<HelpText>
-    Typically, RDP servers use self-signed certificates, so this is off by
-    default.
-</HelpText>
-
-<h4 class="mt-4">Quality</h4>
-<FormGroup floating label="Compression between Warpgate and target">
-    <Input type="select" bind:value={options.compression}>
-        <option value={RdpTargetCompression.Lossless}>Lossless</option>
-        <option value={RdpTargetCompression.Remotefx}>RemoteFX</option>
-        <option value={RdpTargetCompression.GraphicsPipeline}>
-            Graphics pipeline (experimental)
-        </option>
-    </Input>
-</FormGroup>
-<HelpText>
-    If Warpgate and the RDP server are in the same network, lossless compression
-    will significantly improve image quality, even if the client is connecting
-    remotely. GNOME Remote Desktop and KDE KRDP require the graphics pipeline.
-</HelpText>
+<style>
+    .narrow {
+        max-width: 480px;
+    }
+</style>

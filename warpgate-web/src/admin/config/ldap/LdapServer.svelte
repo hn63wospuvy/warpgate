@@ -1,5 +1,12 @@
 <script lang="ts">
-    import { FormGroup, Input } from '@sveltestrap/sveltestrap'
+    import {
+        ArrowLeft,
+        CircleCheck,
+        CircleX,
+        PlugZap,
+        UserPlus,
+    } from '@lucide/svelte'
+    import { Alert, FormGroup, Input } from '@sveltestrap/sveltestrap'
     import {
         api,
         type LdapServerResponse,
@@ -7,10 +14,13 @@
         type Tls,
         TlsMode,
     } from 'admin/lib/api'
+    import Section from 'admin/lib/Section.svelte'
     import AsyncButton from 'common/AsyncButton.svelte'
     import { stringifyError } from 'common/errors'
     import Loadable from 'common/Loadable.svelte'
-    import { push } from 'svelte-spa-router'
+    import StickyActionBar from 'common/StickyActionBar.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
+    import { link, push } from 'svelte-spa-router'
     import { defaultLdapPortForTlsMode, testLdapConnection } from './common'
     import LdapConnectionFields from './LdapConnectionFields.svelte'
 
@@ -149,13 +159,21 @@
 </script>
 
 <Loadable promise={load()}>
-    <div>
-        <div class="page-summary-bar">
-            <div>
-                <h1>{name}</h1>
-                <div class="text-muted">LDAP server</div>
-            </div>
-        </div>
+    <div class="ldap-form-page">
+        <PageHeader title={name || 'LDAP server'} subtitle="LDAP server">
+            {#snippet back()}
+                <a href="/config/ldap-servers" use:link>
+                    <ArrowLeft size={16} />
+                    LDAP servers
+                </a>
+            {/snippet}
+            {#snippet actions()}
+                <AsyncButton type="button" click={importUsers}>
+                    <UserPlus size={16} />
+                    Import users
+                </AsyncButton>
+            {/snippet}
+        </PageHeader>
 
         <form
             onsubmit={e => {
@@ -163,13 +181,16 @@
                 save()
             }}
         >
-            <FormGroup floating label="Name">
-                <Input bind:value={name} required />
-            </FormGroup>
-
-            <FormGroup floating label="Description">
-                <Input bind:value={description} />
-            </FormGroup>
+            <Section id="general" title="General">
+                <div class="grid">
+                    <FormGroup floating label="Name" class="mb-0">
+                        <Input bind:value={name} required />
+                    </FormGroup>
+                    <FormGroup floating label="Description" class="mb-0">
+                        <Input bind:value={description} />
+                    </FormGroup>
+                </div>
+            </Section>
 
             <LdapConnectionFields
                 bind:host
@@ -186,17 +207,17 @@
             />
 
             {#if baseDns.length > 0}
-                <div class="mt-4">
-                    <!-- svelte-ignore a11y_label_has_associated_control -->
-                    <label class="form-label">Base DNs (discovered)</label>
-                    <ul class="list-group">
+                <Section
+                    id="base-dns"
+                    title="Base DNs"
+                    description="Discovered from the directory."
+                >
+                    <div class="dn-list">
                         {#each baseDns as dn (dn)}
-                            <li class="list-group-item">
-                                <code>{dn}</code>
-                            </li>
+                            <code>{dn}</code>
                         {/each}
-                    </ul>
-                </div>
+                    </div>
+                </Section>
             {/if}
 
             <!-- <div class="mt-4">
@@ -213,68 +234,94 @@
                 </div>
             </div> -->
 
-            <div class="mt-4">
-                <div class="form-check form-switch">
-                    <input
-                        class="form-check-input"
-                        type="checkbox"
-                        id="autoLinkSsoUsers"
-                        bind:checked={autoLinkSsoUsers}
-                    >
-                    <label class="form-check-label" for="autoLinkSsoUsers">
-                        Auto-link SSO users
-                    </label>
+            <Section id="sso" title="Single sign-on">
+                <div>
+                    <div class="form-check form-switch mb-1">
+                        <input
+                            class="form-check-input"
+                            type="checkbox"
+                            id="autoLinkSsoUsers"
+                            bind:checked={autoLinkSsoUsers}
+                        >
+                        <label class="form-check-label" for="autoLinkSsoUsers">
+                            Auto-link SSO users
+                        </label>
+                    </div>
+                    <div class="form-text">
+                        Automatically link SSO users to their LDAP accounts when
+                        they log in
+                    </div>
                 </div>
-                <div class="form-text">
-                    Automatically link SSO users to their LDAP accounts when
-                    they log in
-                </div>
-            </div>
+            </Section>
 
             {#if testResult}
-                <div
-                    class="alert {testResult.success
-                        ? 'alert-success'
-                        : 'alert-danger'}"
-                    role="alert"
-                >
-                    {testResult.message}
-                </div>
+                <Alert color={testResult.success ? 'success' : 'danger'}>
+                    <div class="test-result">
+                        {#if testResult.success}
+                            <CircleCheck size={16} />
+                        {:else}
+                            <CircleX size={16} />
+                        {/if}
+                        {testResult.message}
+                    </div>
+                </Alert>
             {/if}
 
             {#if error}
-                <div class="alert alert-danger mt-3" role="alert">
-                    {error}
-                </div>
+                <Alert color="danger">{error}</Alert>
             {/if}
 
-            <div class="d-flex gap-2 mt-5">
-                <AsyncButton
-                    type="button"
-                    class="btn btn-secondary"
-                    click={testConnection}
-                >
-                    Test Connection
-                </AsyncButton>
-                <AsyncButton
-                    type="button"
-                    class="btn btn-info"
-                    click={importUsers}
-                >
-                    Import users
-                </AsyncButton>
-                <div class="me-auto"></div>
-                <AsyncButton type="button" class="btn btn-primary" click={save}>
-                    Save
-                </AsyncButton>
-                <AsyncButton
-                    type="button"
-                    class="btn btn-danger"
-                    click={remove}
-                >
+            <StickyActionBar>
+                {#snippet start()}
+                    <AsyncButton type="button" click={testConnection}>
+                        <PlugZap size={16} />
+                        Test connection
+                    </AsyncButton>
+                {/snippet}
+                <AsyncButton type="button" color="danger" click={remove}>
                     Remove
                 </AsyncButton>
-            </div>
+                <AsyncButton type="button" color="primary" click={save}>
+                    Save changes
+                </AsyncButton>
+            </StickyActionBar>
         </form>
     </div>
 </Loadable>
+
+<style>
+    .ldap-form-page {
+        width: 100%;
+        max-width: 780px;
+        min-width: 0;
+    }
+
+    .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 14px;
+    }
+
+    .dn-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        align-items: flex-start;
+    }
+
+    .dn-list code {
+        max-width: 100%;
+        overflow-wrap: anywhere;
+    }
+
+    .test-result {
+        display: flex;
+        gap: 8px;
+        align-items: flex-start;
+    }
+
+    .test-result :global(svg) {
+        flex: none;
+        margin-top: 2px;
+    }
+</style>

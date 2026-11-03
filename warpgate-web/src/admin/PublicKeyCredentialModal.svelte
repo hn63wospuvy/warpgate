@@ -2,11 +2,11 @@
     import {
         Button,
         Form,
-        FormGroup,
         Input,
         Modal,
         ModalBody,
         ModalFooter,
+        ModalHeader,
     } from '@sveltestrap/sveltestrap'
 
     import type { ExistingPublicKeyCredential } from './lib/api'
@@ -61,6 +61,7 @@
 </script>
 
 <Modal
+    class="wg-config"
     toggle={_cancel}
     {isOpen}
     on:open={() => {
@@ -71,6 +72,9 @@
         field?.focus()
     }}
 >
+    <ModalHeader toggle={_cancel}>
+        {instance ? 'Edit public key' : 'Add a public key'}
+    </ModalHeader>
     <Form
         {validated}
         on:submit={e => {
@@ -79,30 +83,43 @@
         }}
     >
         <ModalBody>
-            <FormGroup floating label="Label">
-                <Input
-                    bind:inner={field}
-                    type="text"
-                    required
-                    bind:value={label}
-                />
-            </FormGroup>
-            <FormGroup
-                floating
-                label="Public key in OpenSSH format"
-                spacing="0"
-            >
-                <Input
-                    style="font-family: monospace; height: 15rem"
-                    bind:inner={field}
-                    type="textarea"
-                    required
-                    placeholder="ssh-XXX YYYYYY"
-                    bind:value={opensshPublicKey}
-                />
-            </FormGroup>
+            <div class="fields">
+                <div class="field">
+                    <label class="form-label" for="pk-label-input">Label</label>
+                    <Input
+                        id="pk-label-input"
+                        bind:inner={field}
+                        type="text"
+                        required
+                        placeholder="e.g. laptop"
+                        bind:value={label}
+                    />
+                </div>
+                <div class="field">
+                    <label class="form-label" for="pk-key-input">
+                        Public key in OpenSSH format
+                    </label>
+                    <Input
+                        id="pk-key-input"
+                        class="key-input"
+                        bind:inner={field}
+                        type="textarea"
+                        required
+                        placeholder="ssh-ed25519 AAAA… user@host"
+                        bind:value={opensshPublicKey}
+                    />
+                </div>
+            </div>
         </ModalBody>
         <ModalFooter>
+            <Button
+                type="button"
+                class="modal-button"
+                color="secondary"
+                on:click={_cancel}
+            >
+                Cancel
+            </Button>
             <Button
                 type="submit"
                 color="primary"
@@ -111,10 +128,30 @@
             >
                 Save
             </Button>
-
-            <Button class="modal-button" color="secondary" on:click={_cancel}>
-                Cancel
-            </Button>
         </ModalFooter>
     </Form>
 </Modal>
+
+<style>
+    .fields {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .field :global(.form-label) {
+        margin: 0;
+    }
+
+    .field :global(.key-input) {
+        height: 12rem;
+        font: 400 12.5px / 1.5 var(--wg-mono);
+        word-break: break-all;
+    }
+</style>

@@ -1,5 +1,14 @@
 <script lang="ts">
-    import { Alert, Badge, Button, Tooltip } from '@sveltestrap/sveltestrap'
+    import {
+        Copy,
+        KeyRound,
+        Pencil,
+        Plus,
+        Server,
+        Trash2,
+        Upload,
+    } from '@lucide/svelte'
+    import { Alert, Button } from '@sveltestrap/sveltestrap'
     import {
         api,
         type SSHClientKey,
@@ -7,12 +16,22 @@
         type SSHKnownHost,
     } from 'admin/lib/api'
     import { adminPermissions } from 'admin/lib/store'
-    import CopyableTextArea from 'common/CopyableTextArea.svelte'
+    import EmptyState from 'common/EmptyState.svelte'
     import { stringifyError } from 'common/errors'
-    import InfoBox from 'common/InfoBox.svelte'
     import { isSecretRef } from 'common/SecretRefInput.svelte'
+    import PageHeader from 'common/ui/PageHeader.svelte'
+    import { showToast } from 'common/ui/toast'
+    import copyTextToClipboard from 'copy-text-to-clipboard'
     import ClientKeyModal from './ClientKeyModal.svelte'
     import GenerateClientKeyModal from './GenerateClientKeyModal.svelte'
+    import ListSurface from './ui/ListSurface.svelte'
+    import StatusPill from './ui/StatusPill.svelte'
+    import Tag from './ui/Tag.svelte'
+
+    function copy(text: string, what: string) {
+        copyTextToClipboard(text)
+        showToast(`${what} copied`)
+    }
 
     let error: string | undefined = $state()
     let knownHosts: SSHKnownHost[] | undefined = $state()
@@ -95,124 +114,277 @@
     }
 </script>
 
-<div class="page-summary-bar">
-    <h1>SSH keys</h1>
-    <div class="d-flex gap-2 ms-auto">
-        {#if $adminPermissions.configEdit}
-            <Button color="primary" onclick={() => (generateModalOpen = true)}>
-                Generate
-            </Button>
-            <Button color="secondary" onclick={openImportKey}> Import </Button>
-        {/if}
-    </div>
+<div class="ssh-keys-page">
+    <PageHeader
+        title="SSH keys"
+        subtitle="Keys Warpgate uses to sign in to targets, and the target host keys it trusts."
+    >
+        {#snippet actions()}
+            {#if $adminPermissions.configEdit}
+                <Button color="secondary" onclick={openImportKey}>
+                    <Upload size={16} />
+                    Import
+                </Button>
+                <Button
+                    color="primary"
+                    onclick={() => (generateModalOpen = true)}
+                >
+                    <Plus size={16} />
+                    Generate key
+                </Button>
+            {/if}
+        {/snippet}
+    </PageHeader>
+
+    {#if error}
+        <Alert color="danger">{error}</Alert>
+    {/if}
+
+    {#if clientKeys}
+        <section class="block">
+            <div class="block-heading">
+                <h2>Warpgate's own keys</h2>
+                <p>
+                    Add one of these public keys to
+                    <code>~/.ssh/authorized_keys</code>
+                    on the targets.
+                </p>
+            </div>
+
+            {#if clientKeys.length}
+                <ListSurface>
+                    <div class="list-group">
+                        {#each clientKeys as key (key.id)}
+                            <div class="list-group-item">
+                                <div class="row-lead">
+                                    <div class="row-tile">
+                                        <KeyRound size={16} />
+                                    </div>
+                                    <div class="row-text">
+                                        <div class="title-line">
+                                            <span class="row-title"
+                                                >{key.label}</span
+                                            >
+                                            {#if key.isDefault}
+                                                <StatusPill tone="accent"
+                                                    >Default</StatusPill
+                                                >
+                                            {/if}
+                                            {#if key.secretBackend}
+                                                <Tag
+                                                    title="Private key will be loaded from the secret backend on use"
+                                                >
+                                                    {key.secretBackend}
+                                                </Tag>
+                                            {/if}
+                                        </div>
+                                        <div class="row-sub">{key.kind}</div>
+                                    </div>
+                                </div>
+                                {#if $adminPermissions.configEdit}
+                                    <div class="row-end">
+                                        <button
+                                            type="button"
+                                            class="btn btn-ghost btn-sm"
+                                            onclick={() => openEditKey(key)}
+                                        >
+                                            <Pencil size={14} />
+                                            Edit
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="btn btn-danger btn-sm"
+                                            onclick={() => deleteKey(key)}
+                                        >
+                                            <Trash2 size={14} />
+                                            Delete
+                                        </button>
+                                    </div>
+                                {/if}
+                                <div class="key-line">
+                                    <code>{key.publicKey}</code>
+                                    <button
+                                        type="button"
+                                        class="btn btn-secondary btn-sm"
+                                        onclick={() =>
+                                            copy(key.publicKey, 'Public key')}
+                                    >
+                                        <Copy size={14} />
+                                        Copy
+                                    </button>
+                                </div>
+                            </div>
+                        {/each}
+                    </div>
+                </ListSurface>
+            {:else}
+                <EmptyState
+                    title="No keys yet"
+                    hint="Generate or import a key that Warpgate will offer to SSH targets"
+                />
+            {/if}
+        </section>
+    {/if}
+
+    {#if keyModalOpen}
+        <ClientKeyModal
+            bind:isOpen={keyModalOpen}
+            instance={editingKey}
+            save={saveKey}
+        />
+    {/if}
+
+    {#if generateModalOpen}
+        <GenerateClientKeyModal
+            bind:isOpen={generateModalOpen}
+            save={generateKey}
+        />
+    {/if}
+
+    {#if knownHosts}
+        <section class="block">
+            <div class="block-heading">
+                <h2>
+                    Known hosts
+                    <span class="count">{knownHosts.length}</span>
+                </h2>
+                <p>Host keys Warpgate has accepted for its SSH targets.</p>
+            </div>
+
+            {#if knownHosts.length}
+                <ListSurface>
+                    <div class="list-group">
+                        {#each knownHosts as host (host.id)}
+                            <div class="list-group-item">
+                                <div class="row-lead">
+                                    <div class="row-tile">
+                                        <Server size={16} />
+                                    </div>
+                                    <div class="row-text">
+                                        <span class="row-title mono"
+                                            >{host.host}:{host.port}</span
+                                        >
+                                        <span class="row-sub"
+                                            >{host.keyType}</span
+                                        >
+                                    </div>
+                                </div>
+                                <div class="row-end">
+                                    <button
+                                        type="button"
+                                        class="btn btn-danger btn-sm"
+                                        onclick={() => deleteHost(host)}
+                                        disabled={!$adminPermissions.configEdit}
+                                    >
+                                        <Trash2 size={14} />
+                                        Delete
+                                    </button>
+                                </div>
+                                <div class="key-line">
+                                    <code>{host.keyType} {host.keyBase64}</code>
+                                    <button
+                                        type="button"
+                                        class="btn btn-secondary btn-sm"
+                                        onclick={() =>
+                                            copy(
+                                                `${host.keyType} ${host.keyBase64}`,
+                                                'Host key',
+                                            )}
+                                    >
+                                        <Copy size={14} />
+                                        Copy
+                                    </button>
+                                </div>
+                            </div>
+                        {/each}
+                    </div>
+                </ListSurface>
+            {:else}
+                <EmptyState
+                    title="No known hosts"
+                    hint="Host keys appear here once Warpgate connects to an SSH target"
+                />
+            {/if}
+        </section>
+    {/if}
 </div>
 
-{#if error}
-    <Alert color="danger">{error}</Alert>
-{/if}
-
-{#if clientKeys}
-    <InfoBox>
-        Add one of these keys to the targets'
-        <code>authorized_keys</code>
-        files
-    </InfoBox>
-
-    <div class="list-group list-group-flush">
-        {#each clientKeys as key (key.id)}
-            <div class="list-group-item px-0">
-                <div class="d-flex align-items-center gap-2">
-                    <strong>{key.label}</strong>
-                    {#if key.isDefault}
-                        <Badge color="primary">Default</Badge>
-                    {/if}
-                    {#if key.secretBackend}
-                        <Tooltip target="keyRow-{key.id}">
-                            Private key will be loaded from the secret backend
-                            on use
-                        </Tooltip>
-                        <Badge color="info" id="keyRow-{key.id}">
-                            {key.secretBackend}
-                        </Badge>
-                    {/if}
-                    {#if $adminPermissions.configEdit}
-                        <Button
-                            class="ms-auto"
-                            color="link px-0"
-                            onclick={e => {
-                                e.preventDefault()
-                                openEditKey(key)
-                            }}
-                        >
-                            Edit
-                        </Button>
-                        <Button
-                            class="ms-3"
-                            color="link px-0"
-                            onclick={e => {
-                                e.preventDefault()
-                                deleteKey(key)
-                            }}
-                        >
-                            Delete
-                        </Button>
-                    {/if}
-                </div>
-                <CopyableTextArea label="Public key" value={key.publicKey} />
-            </div>
-        {/each}
-    </div>
-{/if}
-
-{#if keyModalOpen}
-    <ClientKeyModal
-        bind:isOpen={keyModalOpen}
-        instance={editingKey}
-        save={saveKey}
-    />
-{/if}
-
-{#if generateModalOpen}
-    <GenerateClientKeyModal
-        bind:isOpen={generateModalOpen}
-        save={generateKey}
-    />
-{/if}
-
-<div class="mb-3"></div>
-{#if knownHosts}
-    {#if knownHosts.length}
-        <h2>Known hosts: {knownHosts.length}</h2>
-    {:else}
-        <h2>No known hosts</h2>
-    {/if}
-    <div class="list-group list-group-flush">
-        {#each knownHosts as host (host.id)}
-            <div class="list-group-item">
-                <div class="d-flex">
-                    <strong> {host.host}:{host.port} </strong>
-
-                    <Button
-                        class="ms-auto"
-                        color="link px-0"
-                        onclick={e => {
-                            e.preventDefault()
-                            deleteHost(host)
-                        }}
-                        disabled={!$adminPermissions.configEdit}
-                    >
-                        Delete
-                    </Button>
-                </div>
-                <pre>{host.keyType} {host.keyBase64}</pre>
-            </div>
-        {/each}
-    </div>
-{/if}
-
 <style lang="scss">
-    pre {
-        word-break: break-word;
-        white-space: normal;
+    .ssh-keys-page {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+    }
+
+    .block {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+    }
+
+    .block-heading {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+
+        h2 {
+            margin: 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font: 600 17px var(--wg-sans);
+        }
+
+        p {
+            margin: 0;
+            color: var(--wg-muted);
+            font-size: 14px;
+        }
+    }
+
+    .count {
+        font: 500 12px var(--wg-mono);
+        padding: 2px 8px;
+        border-radius: 99px;
+        background: var(--wg-surface2);
+        color: var(--wg-muted);
+    }
+
+    .title-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+        min-width: 0;
+    }
+
+    .key-line {
+        flex: 1 1 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        padding: 8px 8px 8px 12px;
+        background: var(--wg-surface2);
+        border: 1px solid var(--wg-line);
+        border-radius: var(--wg-radius);
+
+        code {
+            flex: 1;
+            min-width: 0;
+            padding: 0;
+            background: none;
+            font: 400 12.5px var(--wg-mono);
+            color: var(--wg-text);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .btn {
+            flex: none;
+        }
     }
 </style>

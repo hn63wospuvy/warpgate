@@ -15,13 +15,15 @@
 
 <script lang="ts">
     import {
-        faCertificate,
-        faIdBadge,
-        faKey,
-        faKeyboard,
-        faMobileScreen,
-    } from '@fortawesome/free-solid-svg-icons'
-    import { Button, Tooltip } from '@sveltestrap/sveltestrap'
+        Building2,
+        FileBadge,
+        KeyRound,
+        Lock,
+        Pencil,
+        Plus,
+        Smartphone,
+        Trash,
+    } from '@lucide/svelte'
     import {
         api,
         CredentialKind,
@@ -35,13 +37,12 @@
     } from 'admin/lib/api'
     import { adminPermissions } from 'admin/lib/store'
     import CredentialUsedStateBadge from 'common/CredentialUsedStateBadge.svelte'
-    import EmptyState from 'common/EmptyState.svelte'
     import Loadable from 'common/Loadable.svelte'
     import {
         abbreviatePublicKey,
         getEffectivePossibleCredentials,
     } from 'common/protocols'
-    import Fa from 'svelte-fa'
+    import type { LucideIcon } from 'common/ui/kinds'
     import CertificateCredentialModal from '../../CertificateCredentialModal.svelte'
     import CreateOtpModal from '../../CreateOtpModal.svelte'
     import CreatePasswordModal from '../../CreatePasswordModal.svelte'
@@ -306,164 +307,237 @@
 
         return response
     }
-</script>
 
-<div class="d-flex mt-4 mb-2 header">
-    <h4 class="m-0">Credentials</h4>
-    <span class="ms-auto"></span>
-    {#if $adminPermissions.usersEdit}
-        <Button
-            size="sm"
-            color="link"
-            on:click={() => (creatingPassword = true)}
-        >
-            Add password
-        </Button>
-        <Button
-            size="sm"
-            color="link"
-            on:click={() => {
-                editingCertificateCredential = true
-            }}
-        >
-            Issue certificate
-        </Button>
-        <Button
-            id="addPublicKeyCredentialButton"
-            size="sm"
-            color="link"
-            on:click={() => {
+    interface MethodKind {
+        kind: CredentialKind
+        icon: LucideIcon
+        label: string
+        addLabel: string
+        add: () => void
+        /** Why adding/editing is unavailable, if it is */
+        lockedReason?: string
+    }
+
+    const methodKinds: MethodKind[] = $derived([
+        {
+            kind: CredentialKind.Password,
+            icon: Lock,
+            label: 'Password',
+            addLabel: 'Set',
+            add: () => (creatingPassword = true),
+        },
+        {
+            kind: CredentialKind.Totp,
+            icon: Smartphone,
+            label: 'One-time password',
+            addLabel: 'Enroll',
+            add: () => (creatingOtp = true),
+        },
+        {
+            kind: CredentialKind.PublicKey,
+            icon: KeyRound,
+            label: 'SSH public keys',
+            addLabel: 'Add key',
+            add: () => {
                 if (ldapLinked) {
                     return
                 }
                 editingPublicKeyCredentialInstance = null
                 editingPublicKeyCredential = true
-            }}
-            title={ldapLinked ? 'SSH keys are managed by LDAP' : ''}
-        >
-            Add public key
-        </Button>
-        <Tooltip delay="250" target="addPublicKeyCredentialButton" animation>
-            Public key credentials will be loaded from LDAP
-        </Tooltip>
-
-        <Button size="sm" color="link" on:click={() => (creatingOtp = true)}>
-            Add OTP
-        </Button>
-        <Button
-            size="sm"
-            color="link"
-            on:click={() => {
+            },
+            lockedReason: ldapLinked
+                ? 'Public key credentials are loaded from LDAP'
+                : undefined,
+        },
+        {
+            kind: CredentialKind.Certificate,
+            icon: FileBadge,
+            label: 'Client certificates',
+            addLabel: 'Issue',
+            add: () => (editingCertificateCredential = true),
+        },
+        {
+            kind: CredentialKind.Sso,
+            icon: Building2,
+            label: 'Single sign-on',
+            addLabel: 'Link',
+            add: () => {
                 editingSsoCredentialInstance = null
                 editingSsoCredential = true
-            }}
-        >
-            Add SSO
-        </Button>
-    {/if}
-</div>
+            },
+        },
+    ])
+
+    function ofKind(kind: CredentialKind): ExistingCredential[] {
+        return credentials.filter(c => c.kind === kind)
+    }
+
+    function stateText(m: MethodKind): string {
+        const n = ofKind(m.kind).length
+        if (m.lockedReason && m.kind === CredentialKind.PublicKey) {
+            return n ? `${n} from LDAP` : 'Managed by LDAP'
+        }
+        switch (m.kind) {
+            case CredentialKind.Password:
+                return n ? (n === 1 ? 'Set' : `${n} passwords set`) : 'Not set'
+            case CredentialKind.Totp:
+                return n
+                    ? n === 1
+                        ? 'Enrolled'
+                        : `${n} devices`
+                    : 'Not enrolled'
+            case CredentialKind.PublicKey:
+                return n ? `${n} key${n === 1 ? '' : 's'}` : 'No keys'
+            case CredentialKind.Certificate:
+                return n
+                    ? `${n} certificate${n === 1 ? '' : 's'}`
+                    : 'None issued'
+            case CredentialKind.Sso:
+                return n
+                    ? `Linked to ${n} identit${n === 1 ? 'y' : 'ies'}`
+                    : 'Not linked'
+            default:
+                return ''
+        }
+    }
+</script>
 
 <Loadable promise={loadPromise}>
     {#if credentials.length === 0}
-        <EmptyState
-            title="No credentials added"
-            hint="Users need credentials to authenticate with Warpgate"
-        />
+        <div class="no-creds">
+            This user has no credentials yet and cannot sign in.
+        </div>
     {/if}
-    <div class="list-group list-group-flush mb-3">
-        {#each credentials as credential (credential.id)}
-            <div class="list-group-item credential gap-2">
-                {#if credential.kind === CredentialKind.Password}
-                    <Fa fw icon={faKeyboard} />
-                    <span class="label me-auto">Password</span>
-                {/if}
-                {#if credential.kind === 'PublicKey'}
-                    <Fa fw icon={faKey} />
-                    <div class="main me-auto">
-                        <div class="label d-flex align-items-center">
-                            {credential.label}
-                        </div>
-                        <small class="d-block text-muted"
-                            >{abbreviatePublicKey(
-                                credential.opensshPublicKey,
-                            )}</small
-                        >
-                    </div>
-                    <CredentialUsedStateBadge {credential} />
-                {/if}
-                {#if credential.kind === CredentialKind.Certificate}
-                    <Fa fw icon={faCertificate} />
-                    <div class="main me-auto abbreviate">
-                        <div class="label d-flex align-items-center">
-                            {credential.label}
-                        </div>
-                        <small class="d-block text-muted abbreviate">
-                            SHA-256:
-                            <code>{credential.fingerprint}</code>
-                        </small>
-                    </div>
-                    <CredentialUsedStateBadge {credential} />
-                {/if}
-                {#if credential.kind === 'Totp'}
-                    <Fa fw icon={faMobileScreen} />
-                    <span class="label me-auto">One-time password</span>
-                {/if}
-                {#if credential.kind === CredentialKind.Sso}
-                    <Fa fw icon={faIdBadge} />
-                    <span class="label">Single sign-on</span>
-                    <span class="text-muted me-auto">
-                        {credential.email}
-                        {#if credential.provider}
-                            ({credential.provider})
-                        {/if}
-                    </span>
-                {/if}
 
-                {#if credential.kind === CredentialKind.PublicKey ||
-                    credential.kind === CredentialKind.Sso}
-                    <Button
-                        class="px-0"
-                        color="link"
-                        disabled={credential.kind ===
-                            CredentialKind.PublicKey &&
-                            (ldapLinked || !$adminPermissions.usersEdit)}
-                        onclick={e => {
-                            if (credential.kind === CredentialKind.Sso) {
-                                editingSsoCredentialInstance = credential
-                                editingSsoCredential = true
-                            }
-                            if (credential.kind === CredentialKind.PublicKey) {
-                                editingPublicKeyCredentialInstance = credential
-                                editingPublicKeyCredential = true
-                            }
-                            e.preventDefault()
-                        }}
+    <div class="methods">
+        {#each methodKinds as m (m.kind)}
+            {@const items = ofKind(m.kind)}
+            <div class="method">
+                <span class="method-icon"><m.icon size={17} /></span>
+                <div class="method-text">
+                    <div class="method-label">{m.label}</div>
+                    <div class="method-state">{stateText(m)}</div>
+                </div>
+                {#if $adminPermissions.usersEdit}
+                    <button
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                        disabled={!!m.lockedReason}
+                        title={m.lockedReason}
+                        onclick={m.add}
                     >
-                        Change
-                    </Button>
+                        <Plus size={14} />
+                        {m.addLabel}
+                    </button>
                 {/if}
-                <Button
-                    class="px-0"
-                    color="link"
-                    disabled={credential.kind === CredentialKind.PublicKey &&
-                        (ldapLinked || !$adminPermissions.usersEdit)}
-                    onclick={e => {
-                        deleteCredential(credential)
-                        e.preventDefault()
-                    }}
-                >
-                    Delete
-                </Button>
             </div>
+            {#each items as credential (credential.id)}
+                <div class="credential">
+                    <div class="credential-text">
+                        {#if credential.kind === CredentialKind.Password}
+                            <div class="credential-label">Password</div>
+                        {:else if credential.kind === CredentialKind.Totp}
+                            <div class="credential-label">
+                                Authenticator app
+                            </div>
+                        {:else if credential.kind === CredentialKind.PublicKey}
+                            <div class="credential-label">
+                                {credential.label}
+                            </div>
+                            <div class="credential-sub">
+                                {abbreviatePublicKey(
+                                    credential.opensshPublicKey,
+                                )}
+                            </div>
+                        {:else if credential.kind ===
+                            CredentialKind.Certificate}
+                            <div class="credential-label">
+                                {credential.label}
+                            </div>
+                            <div class="credential-sub">
+                                SHA-256: {credential.fingerprint}
+                            </div>
+                        {:else if credential.kind === CredentialKind.Sso}
+                            <div class="credential-label">
+                                {credential.email}
+                            </div>
+                            <div class="credential-sub">
+                                {credential.provider ?? 'Any provider'}
+                            </div>
+                        {/if}
+                    </div>
+                    {#if credential.kind === CredentialKind.PublicKey ||
+                        credential.kind === CredentialKind.Certificate}
+                        <CredentialUsedStateBadge {credential} />
+                    {/if}
+                    <div class="credential-actions">
+                        {#if credential.kind === CredentialKind.PublicKey ||
+                            credential.kind === CredentialKind.Sso}
+                            <button
+                                type="button"
+                                class="btn btn-ghost btn-sm"
+                                disabled={credential.kind ===
+                                    CredentialKind.PublicKey &&
+                                    (ldapLinked ||
+                                        !$adminPermissions.usersEdit)}
+                                onclick={e => {
+                                    if (
+                                        credential.kind === CredentialKind.Sso
+                                    ) {
+                                        editingSsoCredentialInstance =
+                                            credential
+                                        editingSsoCredential = true
+                                    }
+                                    if (
+                                        credential.kind ===
+                                        CredentialKind.PublicKey
+                                    ) {
+                                        editingPublicKeyCredentialInstance =
+                                            credential
+                                        editingPublicKeyCredential = true
+                                    }
+                                    e.preventDefault()
+                                }}
+                            >
+                                <Pencil size={14} />
+                                Change
+                            </button>
+                        {/if}
+                        <button
+                            type="button"
+                            class="btn btn-ghost btn-sm remove"
+                            disabled={credential.kind ===
+                                CredentialKind.PublicKey &&
+                                (ldapLinked || !$adminPermissions.usersEdit)}
+                            onclick={e => {
+                                deleteCredential(credential)
+                                e.preventDefault()
+                            }}
+                        >
+                            <Trash size={14} />
+                            {credential.kind === CredentialKind.Certificate
+                                ? 'Revoke'
+                                : 'Remove'}
+                        </button>
+                    </div>
+                </div>
+            {/each}
         {/each}
     </div>
 
-    <h4>Auth policy</h4>
-    <AuthPolicyEditor
-        bind:value={credentialPolicy}
-        existingCredentials={credentials}
-        {globalParameters}
-    />
+    <div class="policy">
+        <div class="policy-heading">
+            <div class="policy-title">Required credentials</div>
+            <div class="policy-hint">
+                Which sign-in methods this user must present, per protocol.
+            </div>
+        </div>
+        <AuthPolicyEditor
+            bind:value={credentialPolicy}
+            existingCredentials={credentials}
+            {globalParameters}
+        />
+    </div>
 </Loadable>
 
 {#if creatingPassword}
@@ -505,23 +579,105 @@
 {/if}
 
 <style lang="scss">
+    .no-creds {
+        padding: 10px 12px;
+        border-radius: var(--wg-radius);
+        background: var(--wg-warn-soft);
+        color: var(--wg-text);
+        font-size: 13px;
+        margin-bottom: 12px;
+    }
+
+    .methods {
+        border: 1px solid var(--wg-line);
+        border-radius: 12px;
+        overflow: hidden;
+    }
+
+    .method,
     .credential {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-
-        .label:not(:first-child), .main {
-            margin-left: .75rem;
-        }
+        gap: 8px 12px;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--wg-line);
+        min-width: 0;
     }
 
-    .header {
-        align-items: center;
+    .methods > :last-child {
+        border-bottom: 0;
     }
 
-    @media (max-width: 720px) {
-        .header {
-            flex-direction: column;
-            align-items: start;
+    .method-icon {
+        display: grid;
+        place-items: center;
+        color: var(--wg-muted);
+        flex: none;
+    }
+
+    .method-text,
+    .credential-text {
+        flex: 1 1 160px;
+        min-width: 0;
+    }
+
+    .method-label {
+        font: 500 14px var(--wg-sans);
+    }
+
+    .method-state {
+        font-size: 12px;
+        color: var(--wg-muted);
+    }
+
+    .credential {
+        padding-left: 43px;
+        background: color-mix(in oklch, var(--wg-surface2) 45%, transparent);
+    }
+
+    .credential-label {
+        font: 500 13px var(--wg-sans);
+        overflow-wrap: anywhere;
+    }
+
+    .credential-sub {
+        font: 400 12px var(--wg-mono);
+        color: var(--wg-muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .credential-actions {
+        display: flex;
+        gap: 4px;
+        margin-left: auto;
+    }
+
+    .remove:hover:not(:disabled) {
+        color: var(--wg-danger);
+    }
+
+    .policy {
+        margin-top: 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    .policy-title {
+        font: 600 14px var(--wg-sans);
+    }
+
+    .policy-hint {
+        font-size: 13px;
+        color: var(--wg-muted);
+    }
+
+    @media (max-width: 480px) {
+        .credential {
+            padding-left: 14px;
         }
     }
 </style>

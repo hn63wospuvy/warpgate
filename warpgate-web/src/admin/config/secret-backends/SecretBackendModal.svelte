@@ -7,6 +7,7 @@
         Modal,
         ModalBody,
         ModalFooter,
+        ModalHeader,
     } from '@sveltestrap/sveltestrap'
     import type {
         BackendType,
@@ -15,6 +16,7 @@
         SecretBackendRequest,
     } from 'admin/lib/api'
     import InfoBox from 'common/InfoBox.svelte'
+    import Segmented from '../ui/Segmented.svelte'
 
     interface Props {
         isOpen: boolean
@@ -92,7 +94,10 @@
     }
 </script>
 
-<Modal toggle={_cancel} {isOpen} on:open={reset}>
+<Modal toggle={_cancel} {isOpen} on:open={reset} class="wg-config">
+    <ModalHeader toggle={_cancel}>
+        {instance ? `Edit ${instance.name}` : 'Add a secret backend'}
+    </ModalHeader>
     <Form
         {validated}
         on:submit={e => {
@@ -101,102 +106,152 @@
         }}
     >
         <ModalBody>
-            <FormGroup floating label="Name">
-                <Input
-                    type="text"
-                    required
-                    pattern="[A-Za-z0-9._\-]+"
-                    maxlength={64}
-                    bind:value={name}
-                />
-            </FormGroup>
-            <FormGroup floating label="Type">
-                <Input type="select" bind:value={backendType}>
-                    <option value="vault">Vault</option>
-                    <option value="openbao">OpenBao</option>
-                </Input>
-            </FormGroup>
-
-            <FormGroup floating label="Address" class="mt-4">
-                <Input
-                    type="url"
-                    required
-                    placeholder="https://vault.example.com:8200"
-                    bind:value={address}
-                />
-            </FormGroup>
-            <Input
-                type="switch"
-                label="Skip TLS certificate verification"
-                bind:checked={tlsSkipVerify}
-            />
-
-            <FormGroup floating label="Authentication" class="mt-4">
-                <Input type="select" bind:value={method}>
-                    <option value="Token">Token</option>
-                    <option value="AppRole">AppRole</option>
-                    <option value="Kubernetes">Kubernetes</option>
-                </Input>
-            </FormGroup>
-            {#if method === 'Token'}
-                <FormGroup floating label="Token">
+            <div class="grid">
+                <FormGroup floating label="Name" class="mb-0">
                     <Input
-                        type="password"
-                        autocomplete="off"
-                        required={!secretStored}
-                        placeholder={secretPlaceholder}
-                        bind:value={token}
+                        type="text"
+                        class="mono"
+                        required
+                        pattern="[A-Za-z0-9._\-]+"
+                        maxlength={64}
+                        bind:value={name}
                     />
                 </FormGroup>
-            {:else if method === 'AppRole'}
-                <FormGroup floating label="Role ID">
-                    <Input type="text" required bind:value={roleId} />
-                </FormGroup>
-                <FormGroup floating label="Secret ID">
+                <div class="field">
+                    <span class="field-label">Type</span>
+                    <Segmented
+                        ariaLabel="Backend type"
+                        bind:value={backendType}
+                        options={[
+                            { value: 'vault', label: 'Vault' },
+                            { value: 'openbao', label: 'OpenBao' },
+                        ]}
+                    />
+                </div>
+            </div>
+
+            <div class="group">
+                <FormGroup floating label="Address" class="mb-0">
                     <Input
-                        type="password"
-                        autocomplete="off"
-                        required={!secretStored}
-                        placeholder={secretPlaceholder}
-                        bind:value={secretId}
+                        type="url"
+                        class="mono"
+                        required
+                        placeholder="https://vault.example.com:8200"
+                        bind:value={address}
                     />
                 </FormGroup>
-                <FormGroup floating label="Auth mount (default: approle)">
-                    <Input type="text" bind:value={mount} />
-                </FormGroup>
-            {:else}
-                <FormGroup floating label="Role">
-                    <Input type="text" required bind:value={kubernetesRole} />
-                </FormGroup>
-                <FormGroup floating label="Auth mount (default: kubernetes)">
-                    <Input type="text" bind:value={mount} />
-                </FormGroup>
-            {/if}
-
-            <FormGroup floating label="Namespace (optional)" class="mt-4">
-                <Input type="text" bind:value={namespace} />
-            </FormGroup>
-
-            <FormGroup
-                floating
-                label="Allowed path prefixes, one per line (empty: any)"
-                class="mt-3"
-            >
                 <Input
-                    type="textarea"
-                    style="height: 5rem"
-                    bind:value={allowedPaths}
+                    type="switch"
+                    label="Skip TLS certificate verification"
+                    bind:checked={tlsSkipVerify}
                 />
-            </FormGroup>
-            <InfoBox>
-                Use <code>[mount]/[path]</code>
-                for KV secrets,
-                <code>[mount]/sign/[role]</code>
-                for SSH certificate signing.
-            </InfoBox>
+            </div>
+
+            <div class="group">
+                <div class="field">
+                    <span class="field-label">Authentication</span>
+                    <Segmented
+                        ariaLabel="Authentication method"
+                        bind:value={method}
+                        options={[
+                            { value: 'Token', label: 'Token' },
+                            { value: 'AppRole', label: 'AppRole' },
+                            { value: 'Kubernetes', label: 'Kubernetes' },
+                        ]}
+                    />
+                </div>
+                {#if method === 'Token'}
+                    <FormGroup floating label="Token" class="mb-0">
+                        <Input
+                            type="password"
+                            autocomplete="off"
+                            required={!secretStored}
+                            placeholder={secretPlaceholder}
+                            bind:value={token}
+                        />
+                    </FormGroup>
+                {:else if method === 'AppRole'}
+                    <div class="grid">
+                        <FormGroup floating label="Role ID" class="mb-0">
+                            <Input
+                                type="text"
+                                class="mono"
+                                required
+                                bind:value={roleId}
+                            />
+                        </FormGroup>
+                        <FormGroup floating label="Secret ID" class="mb-0">
+                            <Input
+                                type="password"
+                                autocomplete="off"
+                                required={!secretStored}
+                                placeholder={secretPlaceholder}
+                                bind:value={secretId}
+                            />
+                        </FormGroup>
+                    </div>
+                    <FormGroup
+                        floating
+                        label="Auth mount (default: approle)"
+                        class="mb-0"
+                    >
+                        <Input type="text" class="mono" bind:value={mount} />
+                    </FormGroup>
+                {:else}
+                    <div class="grid">
+                        <FormGroup floating label="Role" class="mb-0">
+                            <Input
+                                type="text"
+                                class="mono"
+                                required
+                                bind:value={kubernetesRole}
+                            />
+                        </FormGroup>
+                        <FormGroup
+                            floating
+                            label="Auth mount (default: kubernetes)"
+                            class="mb-0"
+                        >
+                            <Input
+                                type="text"
+                                class="mono"
+                                bind:value={mount}
+                            />
+                        </FormGroup>
+                    </div>
+                {/if}
+            </div>
+
+            <div class="group">
+                <FormGroup floating label="Namespace (optional)" class="mb-0">
+                    <Input type="text" class="mono" bind:value={namespace} />
+                </FormGroup>
+
+                <FormGroup
+                    floating
+                    label="Allowed path prefixes, one per line (empty: any)"
+                    class="mb-0"
+                >
+                    <Input
+                        type="textarea"
+                        class="mono"
+                        style="height: 5rem"
+                        bind:value={allowedPaths}
+                    />
+                </FormGroup>
+                <InfoBox class="">
+                    Use <code>[mount]/[path]</code>
+                    for KV secrets,
+                    <code>[mount]/sign/[role]</code>
+                    for SSH certificate signing.
+                </InfoBox>
+            </div>
         </ModalBody>
 
         <ModalFooter>
+            <Button class="modal-button" color="secondary" on:click={_cancel}>
+                Cancel
+            </Button>
             <Button
                 type="submit"
                 color="primary"
@@ -205,9 +260,35 @@
             >
                 Save
             </Button>
-            <Button class="modal-button" color="secondary" on:click={_cancel}>
-                Cancel
-            </Button>
         </ModalFooter>
     </Form>
 </Modal>
+
+<style>
+    .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 14px;
+        align-items: start;
+    }
+
+    .group {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-top: 16px;
+        padding-top: 16px;
+        border-top: 1px solid var(--wg-line);
+    }
+
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+    }
+
+    .field-label {
+        font: 500 13px var(--wg-sans);
+    }
+</style>
