@@ -9361,6 +9361,7 @@ dependencies = [
  "warpgate-tls",
  "warpgate-web",
  "warpgate-web-clients-common",
+ "warpgate-web-db",
  "warpgate-web-desktop",
  "warpgate-web-ssh",
 ]
@@ -9651,6 +9652,31 @@ dependencies = [
  "warpgate-common-http",
  "warpgate-core",
  "warpgate-db-entities",
+]
+
+[[package]]
+name = "warpgate-web-db"
+version = "0.30.3"
+dependencies = [
+ "async-trait",
+ "data-encoding",
+ "futures",
+ "poem-openapi",
+ "rustls",
+ "rustls-native-certs",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "warpgate-aws",
+ "warpgate-common",
+ "warpgate-core",
+ "warpgate-tls",
+ "warpgate-web-clients-common",
 ]
 
 [[package]]

@@ -14,6 +14,7 @@ pub mod targets_list;
 pub mod ticket_request_targets;
 pub mod ticket_requests;
 mod web_clients;
+mod web_db;
 mod web_desktop;
 mod web_ssh;
 pub mod web_ssh_sftp;
@@ -33,5 +34,6 @@ pub fn get() -> impl OpenApi {
         web_ssh::Api,
         web_ssh_sftp::Api,
         web_desktop::Api,
+        web_db::Api,
     )
 }
