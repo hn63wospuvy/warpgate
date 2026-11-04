@@ -204,6 +204,9 @@ export interface AiSqlRequest {
     current_schema?: string
     schema?: string
     editor_sql?: string
+    open_table?: string
+    open_table_columns?: string
+    open_schemas?: string[]
 }
 
 export interface AiSqlResponse {

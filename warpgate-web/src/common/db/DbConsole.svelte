@@ -37,6 +37,7 @@
     } from './sql'
     import {
         type DbAdapter,
+        type DbAiView,
         type DbQueryResult,
         type DbSchemaColumn,
         type DbTable,
@@ -338,15 +339,64 @@
             .join('\n')
     }
 
+    /** The server takes at most this much listing; it ranks what it gets */
+    const MAX_LISTING_CHARS = 400_000
+
+    function cappedListing(listing: string): string {
+        if (listing.length <= MAX_LISTING_CHARS) {
+            return listing
+        }
+        return listing.slice(0, listing.lastIndexOf('\n', MAX_LISTING_CHARS))
+    }
+
     function schemaText(): Promise<string> {
         schemaCache ??= adapter
             .schemaOverview()
             .then(schemaListing)
+            .then(cappedListing)
             .catch(e => {
                 schemaCache = null
                 throw e
             })
         return schemaCache
+    }
+
+    function aiView(): DbAiView {
+        const openTable = selected
+            ? selected.schema && engine === 'Postgres'
+                ? `${selected.schema}.${selected.name}`
+                : selected.name
+            : null
+        const columns =
+            structure && selected && structure.name === selected.name
+                ? structure.columns
+                      .map(c =>
+                          [
+                              c.name,
+                              c.data_type,
+                              c.key,
+                              c.nullable ? null : 'not null',
+                              c.default === null
+                                  ? null
+                                  : `default ${c.default}`,
+                          ]
+                              .filter(Boolean)
+                              .join(' '),
+                      )
+                      .join('\n')
+                : null
+        // All open says nothing about where the user is looking
+        const open = filter.trim()
+            ? []
+            : schemaGroups.filter(g => g.schema && isOpen(g.schema))
+        return {
+            openTable,
+            openTableColumns: columns,
+            openSchemas:
+                open.length < schemaGroups.length
+                    ? open.map(g => g.schema)
+                    : [],
+        }
     }
 
     async function loadDatabases() {
@@ -787,6 +837,7 @@
                             availability={aiAvailability}
                             {schemaText}
                             editorSql={() => sql}
+                            view={aiView}
                             onRun={runFromAi}
                             onEdit={editFromAi}
                         />

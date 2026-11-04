@@ -23,7 +23,12 @@
         aiSql,
     } from 'gateway/lib/ai'
     import { tick } from 'svelte'
-    import type { DbAiContext, DbConsoleInfo, DbQueryResult } from './types'
+    import type {
+        DbAiContext,
+        DbAiView,
+        DbConsoleInfo,
+        DbQueryResult,
+    } from './types'
 
     interface Props {
         ai: DbAiContext
@@ -33,6 +38,8 @@
         schemaText: () => Promise<string>
         /** The statement currently in the SQL editor */
         editorSql: () => string
+        /** The open table and the schemas being browsed */
+        view: () => DbAiView
         /** Runs a statement in the console; `null` if the user cancelled it */
         onRun: (sql: string) => Promise<DbQueryResult | null>
         /** Opens a statement in the SQL editor */
@@ -45,6 +52,7 @@
         availability,
         schemaText,
         editorSql,
+        view,
         onRun,
         onEdit,
     }: Props = $props()
@@ -252,6 +260,7 @@
                 // ask without the listing; the model will say what it's missing
             }
             const editor = editorSql().trim()
+            const { openTable, openTableColumns, openSchemas } = view()
             const response = await aiSql(
                 {
                     provider_id: model.provider_id,
@@ -265,6 +274,10 @@
                     current_schema: info.schema ?? undefined,
                     schema: schema || undefined,
                     editor_sql: editor ? editor.slice(0, 20000) : undefined,
+                    open_table: openTable ?? undefined,
+                    open_table_columns:
+                        openTableColumns?.slice(0, 20000) ?? undefined,
+                    open_schemas: openSchemas.slice(0, 100),
                 },
                 controller.signal,
             )
@@ -415,6 +428,7 @@
                 <p>
                     Ask for data in plain language. The assistant sees the
                     tables and columns of <b>{info.database || info.name}</b>
+                    (the table you have open first)
                     {availability.send_terminal_output
                         ? ' and the first rows of results you run from here'
                         : ', never the rows'}, and proposes one SQL statement

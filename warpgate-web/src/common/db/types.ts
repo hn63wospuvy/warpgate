@@ -94,6 +94,16 @@ export interface DbAiContext {
     serverVersion: string | null
 }
 
+/** What the user is looking at in the console, for the AI */
+export interface DbAiView {
+    /** `schema.table` on PostgreSQL */
+    openTable: string | null
+    /** One line per column: name, type, key, nullability, default */
+    openTableColumns: string | null
+    /** Schemas expanded in the table list, when not all of them are */
+    openSchemas: string[]
+}
+
 export interface DbAdapter {
     /** Changes when the session switches to another database */
     readonly info: DbConsoleInfo

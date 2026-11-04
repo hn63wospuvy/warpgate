@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Warpgate HTTP proxy",
-    "version": "v0.30.0-modified"
+    "version": "v0.30.3-80-g05279d2f-modified"
   },
   "servers": [
     {
@@ -2080,8 +2080,8 @@
           "429": {
             "description": ""
           },
-          "502": {
-            "description": "Could not connect to the database",
+          "424": {
+            "description": "Could not connect to the database. Not 502: Cloudflare replaces an\norigin's 502 with its own error page, which hides the reason.",
             "content": {
               "text/plain; charset=utf-8": {
                 "schema": {
@@ -2216,7 +2216,7 @@
           "404": {
             "description": ""
           },
-          "502": {
+          "424": {
             "description": "The database returned an error",
             "content": {
               "text/plain; charset=utf-8": {
@@ -2239,6 +2239,187 @@
           }
         ],
         "operationId": "web_db_list_tables"
+      }
+    },
+    "/web-db/sessions/{session_id}/databases": {
+      "get": {
+        "summary": "The target's databases the session can switch to",
+        "parameters": [
+          {
+            "name": "session_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "424": {
+            "description": "The database returned an error",
+            "content": {
+              "text/plain; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "web_db_list_databases"
+      }
+    },
+    "/web-db/sessions/{session_id}/database": {
+      "post": {
+        "summary": "Reconnects the session to another database of the same target",
+        "parameters": [
+          {
+            "name": "session_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/DbSwitchDatabaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/DbSessionInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "424": {
+            "description": "Could not connect to that database (the session keeps the current one)",
+            "content": {
+              "text/plain; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "web_db_switch_database"
+      }
+    },
+    "/web-db/sessions/{session_id}/schema": {
+      "get": {
+        "summary": "Every column of every table, for the AI query assistant",
+        "parameters": [
+          {
+            "name": "session_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DbSchemaColumn"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          },
+          "424": {
+            "description": "The database returned an error",
+            "content": {
+              "text/plain; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "web_db_schema"
       }
     },
     "/web-db/sessions/{session_id}/tables/structure": {
@@ -2290,7 +2471,7 @@
           "404": {
             "description": "No such session or table"
           },
-          "502": {
+          "424": {
             "description": "The database returned an error",
             "content": {
               "text/plain; charset=utf-8": {
@@ -2398,6 +2579,85 @@
         "operationId": "get_ai_models"
       }
     },
+    "/ai/sql": {
+      "post": {
+        "summary": "Asks the AI for one SQL statement answering the user's question in the\ndatabase console",
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/AiSqlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiSqlResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "AI is disabled, or the provider/model is not allowed",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The session is not the caller's (or not of that engine)",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          },
+          "424": {
+            "description": "The provider failed or its reply could not be used",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "ai_sql"
+      }
+    },
     "/ai/assist": {
       "post": {
         "summary": "Asks the AI for commands towards the user's goal in their web SSH session",
@@ -2452,8 +2712,8 @@
               }
             }
           },
-          "502": {
-            "description": "The provider failed or its reply could not be used",
+          "424": {
+            "description": "The provider failed or its reply could not be used (not 502, which\nCloudflare replaces with its own error page)",
             "content": {
               "application/json; charset=utf-8": {
                 "schema": {
@@ -2906,6 +3166,283 @@
             "description": "Needs a TTY UI (editors, pagers, `top`…) or never terminates on its own"
           }
         }
+      },
+      "AiSqlAssistantTurn": {
+        "type": "object",
+        "title": "AiSqlAssistantTurn",
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "sql": {
+            "type": "string"
+          }
+        }
+      },
+      "AiSqlEngine": {
+        "type": "string",
+        "enum": [
+          "mysql",
+          "postgres",
+          "sqlite"
+        ]
+      },
+      "AiSqlRequest": {
+        "type": "object",
+        "title": "AiSqlRequest",
+        "required": [
+          "provider_id",
+          "model",
+          "session_id",
+          "engine",
+          "question"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The caller's own live web database session; for an SQLite file opened\nfrom the files panel, their web SSH session"
+          },
+          "engine": {
+            "$ref": "#/components/schemas/AiSqlEngine"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1
+          },
+          "history": {
+            "type": "array",
+            "description": "Conversation so far, oldest first",
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AiSqlTurn"
+            },
+            "maxItems": 200
+          },
+          "server_version": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "database": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "current_schema": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "schema": {
+            "type": "string",
+            "description": "Tables and columns, one table per line (`schema.table(column type, …)`)",
+            "maxLength": 400000
+          },
+          "editor_sql": {
+            "type": "string",
+            "description": "The statement currently in the query editor",
+            "maxLength": 20000
+          },
+          "open_table": {
+            "type": "string",
+            "description": "The table open in the console (`schema.table` on PostgreSQL)",
+            "maxLength": 1024
+          },
+          "open_table_columns": {
+            "type": "string",
+            "description": "Its columns, one per line (`name type [PK|FK|UNI] [not null] [default …]`)",
+            "maxLength": 20000
+          },
+          "open_schemas": {
+            "type": "array",
+            "description": "Schemas expanded in the console's table list, when not all of them are",
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100
+          }
+        }
+      },
+      "AiSqlResponse": {
+        "type": "object",
+        "title": "AiSqlResponse",
+        "required": [
+          "message",
+          "read_only"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "Short explanation, or a question back (plain text)"
+          },
+          "sql": {
+            "type": "string",
+            "description": "One statement; absent when the assistant only answers or asks"
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "Warpgate's own classification of `sql` (never the model's)"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/AiUsage"
+          }
+        }
+      },
+      "AiSqlRunStatus": {
+        "type": "string",
+        "enum": [
+          "rows",
+          "ok",
+          "error"
+        ]
+      },
+      "AiSqlRunTurn": {
+        "type": "object",
+        "title": "AiSqlRunTurn",
+        "description": "How a proposed (or edited) statement went when the user ran it",
+        "required": [
+          "sql",
+          "status"
+        ],
+        "properties": {
+          "sql": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "status": {
+            "$ref": "#/components/schemas/AiSqlRunStatus"
+          },
+          "message": {
+            "type": "string",
+            "description": "The error, or a notice",
+            "maxLength": 8000
+          },
+          "row_count": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "rows_affected": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "truncated": {
+            "type": "boolean",
+            "default": false
+          },
+          "columns": {
+            "type": "array",
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000
+          },
+          "sample": {
+            "type": "string",
+            "description": "The first rows as tab-separated text; only used when output sharing is enabled",
+            "maxLength": 20000
+          }
+        }
+      },
+      "AiSqlTurn": {
+        "type": "object",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AiSqlTurn_AiUserTurn"
+          },
+          {
+            "$ref": "#/components/schemas/AiSqlTurn_AiSqlAssistantTurn"
+          },
+          {
+            "$ref": "#/components/schemas/AiSqlTurn_AiSqlRunTurn"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "user": "#/components/schemas/AiSqlTurn_AiUserTurn",
+            "assistant": "#/components/schemas/AiSqlTurn_AiSqlAssistantTurn",
+            "run": "#/components/schemas/AiSqlTurn_AiSqlRunTurn"
+          }
+        }
+      },
+      "AiSqlTurn_AiSqlAssistantTurn": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "assistant"
+                ],
+                "example": "assistant"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/AiSqlAssistantTurn"
+          }
+        ]
+      },
+      "AiSqlTurn_AiSqlRunTurn": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "run"
+                ],
+                "example": "run"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/AiSqlRunTurn"
+          }
+        ]
+      },
+      "AiSqlTurn_AiUserTurn": {
+        "allOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "user"
+                ],
+                "example": "user"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/AiUserTurn"
+          }
+        ]
       },
       "AiSummaryTurn": {
         "type": "object",
@@ -3451,6 +3988,30 @@
           }
         }
       },
+      "DbSchemaColumn": {
+        "type": "object",
+        "title": "DbSchemaColumn",
+        "description": "One column of a schema overview",
+        "required": [
+          "table",
+          "column",
+          "data_type"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "table": {
+            "type": "string"
+          },
+          "column": {
+            "type": "string"
+          },
+          "data_type": {
+            "type": "string"
+          }
+        }
+      },
       "DbSessionInfo": {
         "type": "object",
         "title": "DbSessionInfo",
@@ -3483,6 +4044,20 @@
           },
           "server_version": {
             "type": "string"
+          }
+        }
+      },
+      "DbSwitchDatabaseRequest": {
+        "type": "object",
+        "title": "DbSwitchDatabaseRequest",
+        "required": [
+          "database"
+        ],
+        "properties": {
+          "database": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1
           }
         }
       },

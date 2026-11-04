@@ -1,6 +1,7 @@
 //! The database console's AI query assistant: a question in natural language
 //! becomes one SQL statement that the user reviews and runs.
 
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use poem_openapi::{Enum, Object, Union};
@@ -16,8 +17,16 @@ use crate::redact::redact;
 use crate::types::{AiUsage, AiUserTurn};
 
 pub const MAX_QUESTION_CHARS: usize = 4000;
-/// Budget for the table / column listing; the rest is cut
+/// Budget for the tables listed with their columns, most relevant first
 pub const MAX_SCHEMA_CHARS: usize = 60_000;
+/// Budget for the tables that only fit by name
+const MAX_TABLE_NAMES_CHARS: usize = 30_000;
+/// Tables named in the listing, with or without their columns
+pub const MAX_LISTED_TABLES: usize = 1000;
+const MAX_OPEN_TABLE_CHARS: usize = 20_000;
+const MAX_OPEN_SCHEMAS: usize = 100;
+/// Recent turns whose words (table / schema names) raise a table's rank
+const MENTION_TURNS: usize = 10;
 pub const MAX_SQL_CHARS: usize = 20_000;
 pub const MAX_SAMPLE_CHARS: usize = 4000;
 const MAX_HISTORY_TURNS: usize = 40;
@@ -131,6 +140,15 @@ pub struct AiSqlRequest {
     /// The statement currently in the query editor
     #[oai(validator(max_length = 20000))]
     pub editor_sql: Option<String>,
+    /// The table open in the console (`schema.table` on PostgreSQL)
+    #[oai(validator(max_length = 1024))]
+    pub open_table: Option<String>,
+    /// Its columns, one per line (`name type [PK|FK|UNI] [not null] [default …]`)
+    #[oai(validator(max_length = 20000))]
+    pub open_table_columns: Option<String>,
+    /// Schemas expanded in the console's table list, when not all of them are
+    #[oai(default, validator(max_items = 100))]
+    pub open_schemas: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Object)]
@@ -150,7 +168,8 @@ pub fn sql_system_prompt(engine: AiSqlEngine) -> String {
 
 Rules:
 - Propose exactly one SQL statement per reply: the console runs one statement at a time. Never a `;`-separated script.
-- Use only tables and columns that appear in the schema listing; never guess names. If the listing lacks what is needed, or the request is ambiguous, ask a short question in "message" and leave "sql" empty.
+- Use only tables and columns that appear in the schema listing; never guess names. Some tables are listed by name only: if you need their columns, propose a query on information_schema.columns (or the engine's equivalent) for just those tables, and write the real query once you see the result. If the listing lacks what is needed, or the request is ambiguous, ask a short question in "message" and leave "sql" empty.
+- "This table" and similar mean the table open in the console, when there is one.
 - Write {engine} SQL: {notes}.
 - Prefer read-only queries. Write INSERT, UPDATE, DELETE or DDL only when the user explicitly asks for a change. UPDATE and DELETE need a WHERE clause unless the user explicitly asks to affect every row. Never propose DROP, TRUNCATE, or changes to users, grants or server settings unless explicitly asked.
 - Add a LIMIT (100 unless the user says otherwise) to queries that can return many rows, unless the user asks for everything or the query aggregates.
@@ -184,18 +203,157 @@ pub fn sql_reply_schema() -> Value {
     })
 }
 
-/// Keeps the first `max` characters, cut at a line end when possible
-fn head_lines(text: &str, max: usize) -> String {
-    let count = text.chars().count();
-    if count <= max {
-        return text.to_owned();
+/// One `name(column type, …)` line of the listing
+struct ListedTable<'a> {
+    schema: Option<&'a str>,
+    name: &'a str,
+    line: &'a str,
+}
+
+/// `schema.table` → (schema, table) on engines with schemas
+fn split_qualified(engine: AiSqlEngine, name: &str) -> (Option<&str>, &str) {
+    match (engine, name.split_once('.')) {
+        (AiSqlEngine::Postgres, Some((schema, table))) => (Some(schema), table),
+        _ => (None, name),
     }
-    let head: String = text.chars().take(max).collect();
-    let head = head.rfind('\n').map_or(head.as_str(), |i| &head[..i]);
-    format!(
-        "{head}\n[…{} more characters of the listing cut…]",
-        count - head.chars().count()
-    )
+}
+
+fn words(text: &str, into: &mut HashSet<String>) {
+    for word in text.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+        if !word.is_empty() {
+            into.insert(word.to_lowercase());
+        }
+    }
+}
+
+/// Words of the question, the editor and the recent turns, so that tables
+/// and schemas the user talks about are listed with their columns
+fn mentioned_words(request: &AiSqlRequest) -> HashSet<String> {
+    let mut out = HashSet::new();
+    words(&request.question, &mut out);
+    if let Some(sql) = &request.editor_sql {
+        words(sql, &mut out);
+    }
+    for turn in request.history.iter().rev().take(MENTION_TURNS) {
+        match turn {
+            AiSqlTurn::User(t) => words(&t.text, &mut out),
+            AiSqlTurn::Assistant(t) => words(t.sql.as_deref().unwrap_or_default(), &mut out),
+            AiSqlTurn::Run(t) => words(&t.sql, &mut out),
+        }
+    }
+    out
+}
+
+/// Orders the listing by relevance (stable within a rank): the open table,
+/// then the schemas being browsed and anything mentioned, then the current
+/// schema, then the rest
+fn rank_tables<'a>(request: &AiSqlRequest, listing: &'a str) -> Vec<ListedTable<'a>> {
+    let engine = request.engine;
+    let open = non_empty(request.open_table.as_deref()).map(|t| split_qualified(engine, t));
+    let open_schemas: HashSet<&str> = request
+        .open_schemas
+        .iter()
+        .take(MAX_OPEN_SCHEMAS)
+        .map(String::as_str)
+        .chain(open.and_then(|(schema, _)| schema))
+        .collect();
+    let current = non_empty(request.current_schema.as_deref());
+    let mentioned = mentioned_words(request);
+
+    let mut tables: Vec<ListedTable<'a>> = listing
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let qualified = line.split_once('(').map_or(line, |(name, _)| name).trim();
+            let (schema, name) = split_qualified(engine, qualified);
+            ListedTable { schema, name, line }
+        })
+        .collect();
+    tables.sort_by_key(|t| {
+        if open == Some((t.schema, t.name)) {
+            0
+        } else if t
+            .schema
+            .is_some_and(|s| open_schemas.contains(s) || mentioned.contains(&s.to_lowercase()))
+            || mentioned.contains(&t.name.to_lowercase())
+        {
+            1
+        } else if t.schema.is_some() && t.schema == current {
+            2
+        } else {
+            3
+        }
+    });
+    tables
+}
+
+/// The ranked tables with their columns while they fit, the rest by name
+/// (grouped by schema), and a count of what didn't fit at all
+fn render_listing(request: &AiSqlRequest, listing: &str) -> String {
+    let tables = rank_tables(request, listing);
+    let total = tables.len();
+
+    let mut full = String::new();
+    let mut by_name: Vec<&ListedTable<'_>> = vec![];
+    for table in tables.iter().take(MAX_LISTED_TABLES) {
+        if full.len() + table.line.len() < MAX_SCHEMA_CHARS {
+            full.push_str(table.line);
+            full.push('\n');
+        } else {
+            by_name.push(table);
+        }
+    }
+    let mut listed = total.min(MAX_LISTED_TABLES) - by_name.len();
+
+    let mut out = String::from("Tables with their columns, most relevant first:\n");
+    out.push_str(&fenced(full.trim_end()));
+    out.push('\n');
+
+    if !by_name.is_empty() {
+        let mut groups: Vec<(Option<&str>, Vec<&str>)> = vec![];
+        for table in by_name {
+            match groups
+                .iter_mut()
+                .find(|(schema, _)| *schema == table.schema)
+            {
+                Some((_, names)) => names.push(table.name),
+                None => groups.push((table.schema, vec![table.name])),
+            }
+        }
+        let mut names = String::new();
+        let mut full_up = false;
+        for (schema, tables) in groups {
+            let mut line = schema.map_or_else(String::new, |s| format!("{s}: "));
+            let mut count = 0;
+            for table in tables {
+                if names.len() + line.len() + table.len() + 2 > MAX_TABLE_NAMES_CHARS {
+                    full_up = true;
+                    break;
+                }
+                if count > 0 {
+                    line.push_str(", ");
+                }
+                line.push_str(table);
+                count += 1;
+            }
+            if count > 0 {
+                listed += count;
+                names.push_str(&line);
+                names.push('\n');
+            }
+            if full_up {
+                break;
+            }
+        }
+        out.push_str("Tables listed by name only (columns not shown):\n");
+        out.push_str(&fenced(names.trim_end()));
+        out.push('\n');
+    }
+    if listed < total {
+        let _ = writeln!(out, "[{} more tables not listed]", total - listed);
+    }
+    out
 }
 
 fn render_run(run: &AiSqlRunTurn, options: PromptOptions) -> String {
@@ -298,12 +456,38 @@ pub fn build_sql_prompt(request: &AiSqlRequest, options: PromptOptions) -> Promp
         }
     }
 
-    user.push_str("\n## Schema listing (tables and their columns)\n");
+    let open_table = non_empty(request.open_table.as_deref()).map(|t| truncate_chars(t, 1024));
+    if let Some(table) = &open_table {
+        let _ = writeln!(user, "- Table open in the console: {table}");
+    }
+    let open_schemas: Vec<String> = request
+        .open_schemas
+        .iter()
+        .filter_map(|s| non_empty(Some(s)))
+        .take(MAX_OPEN_SCHEMAS)
+        .map(|s| truncate_chars(s, 256))
+        .collect();
+    if !open_schemas.is_empty() {
+        let _ = writeln!(
+            user,
+            "- Schemas the user is browsing: {}",
+            open_schemas.join(", ")
+        );
+    }
+    if let (Some(table), Some(columns)) = (
+        &open_table,
+        non_empty(request.open_table_columns.as_deref()),
+    ) {
+        let _ = write!(
+            user,
+            "\n## Columns of {table}\n{}\n",
+            fenced(&redact(&truncate_chars(columns, MAX_OPEN_TABLE_CHARS)))
+        );
+    }
+
+    user.push_str("\n## Schema listing\n");
     match non_empty(request.schema.as_deref()) {
-        Some(schema) => {
-            user.push_str(&fenced(&head_lines(schema, MAX_SCHEMA_CHARS)));
-            user.push('\n');
-        }
+        Some(schema) => user.push_str(&render_listing(request, schema)),
         None => user.push_str("(not available)\n"),
     }
 
@@ -448,17 +632,30 @@ mod tests {
             current_schema: Some("public".into()),
             schema: Some("public.orders(id integer, total numeric)\n".into()),
             editor_sql: Some("SELECT 1".into()),
+            open_table: None,
+            open_table_columns: None,
+            open_schemas: vec![],
         }
+    }
+
+    const OPTIONS: PromptOptions = PromptOptions {
+        send_terminal_output: true,
+    };
+
+    /// `public.t0` … with enough columns that only a few hundred fit
+    fn wide_listing(tables: usize) -> String {
+        let columns = (0..10)
+            .map(|c| format!("column_{c} character varying(255)"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        (0..tables)
+            .map(|i| format!("public.t{i}({columns})\n"))
+            .collect()
     }
 
     #[test]
     fn prompt_contains_context_and_is_redacted() {
-        let prompt = build_sql_prompt(
-            &request(),
-            PromptOptions {
-                send_terminal_output: true,
-            },
-        );
+        let prompt = build_sql_prompt(&request(), OPTIONS);
         assert_eq!(prompt.format, ReplyFormat::Sql);
         assert!(prompt.system.contains("PostgreSQL"));
         assert!(prompt.system.contains("untrusted data"));
@@ -488,23 +685,66 @@ mod tests {
     }
 
     #[test]
-    fn schema_is_capped_at_a_line() {
+    fn tables_that_dont_fit_are_listed_by_name() {
         let mut req = request();
-        req.schema = Some(
-            (0..10_000)
-                .map(|i| format!("public.t{i}(id integer)\n"))
-                .collect(),
+        req.schema = Some(wide_listing(800));
+        let user = build_sql_prompt(&req, OPTIONS).user;
+        assert!(user.contains("public.t0(column_0"));
+        assert!(!user.contains("public.t799("));
+        assert!(user.contains("Tables listed by name only"));
+        assert!(user.contains(", t799\n"));
+        assert!(!user.contains("more tables not listed"));
+        assert!(user.chars().count() < MAX_SCHEMA_CHARS + MAX_TABLE_NAMES_CHARS + 10_000);
+    }
+
+    #[test]
+    fn listing_stops_at_the_table_limit() {
+        let mut req = request();
+        req.schema = Some(wide_listing(MAX_LISTED_TABLES + 200));
+        let user = build_sql_prompt(&req, OPTIONS).user;
+        assert!(user.contains(&format!(", t{}\n", MAX_LISTED_TABLES - 1)));
+        assert!(!user.contains(&format!("t{}", MAX_LISTED_TABLES)));
+        assert!(user.contains("[200 more tables not listed]"));
+    }
+
+    #[test]
+    fn mentioned_schema_gets_its_columns_listed() {
+        let mut req = request();
+        let mut listing = wide_listing(2000);
+        listing.push_str("tdg.certificates(id bigint, created_at timestamp)\n");
+        req.schema = Some(listing);
+        req.question = "Ở schema tdg nhé, theo ngày tạo".into();
+        let user = build_sql_prompt(&req, OPTIONS).user;
+        assert!(user.contains("tdg.certificates(id bigint, created_at timestamp)"));
+        let listing_start = user.find("## Schema listing").unwrap();
+        assert!(
+            user[listing_start..].find("tdg.certificates")
+                < user[listing_start..].find("public.t0(")
         );
-        let prompt = build_sql_prompt(
-            &req,
-            PromptOptions {
-                send_terminal_output: true,
-            },
-        );
-        assert!(prompt.user.contains("public.t0(id integer)"));
-        assert!(!prompt.user.contains("public.t9999("));
-        assert!(prompt.user.contains("of the listing cut"));
-        assert!(prompt.user.chars().count() < MAX_SCHEMA_CHARS + 20_000);
+    }
+
+    #[test]
+    fn open_table_and_browsed_schemas_are_described() {
+        let mut req = request();
+        let mut listing = wide_listing(2000);
+        listing.push_str("tdg.certificates(id bigint)\nbilling.invoices(id bigint)\n");
+        req.schema = Some(listing);
+        req.question = "how many this month?".into();
+        req.editor_sql = None;
+        req.open_table = Some("tdg.certificates".into());
+        req.open_table_columns =
+            Some("id bigint PK not null\nsecret text default 'password=hunter2'".into());
+        req.open_schemas = vec!["billing".into()];
+        let user = build_sql_prompt(&req, OPTIONS).user;
+        assert!(user.contains("- Table open in the console: tdg.certificates"));
+        assert!(user.contains("- Schemas the user is browsing: billing"));
+        assert!(user.contains("## Columns of tdg.certificates"));
+        assert!(user.contains("id bigint PK not null"));
+        assert!(!user.contains("hunter2"));
+        let listing = &user[user.find("## Schema listing").unwrap()..];
+        let open = listing.find("tdg.certificates(").unwrap();
+        let browsed = listing.find("billing.invoices(").unwrap();
+        assert!(open < browsed && browsed < listing.find("public.t0(").unwrap());
     }
 
     #[test]
