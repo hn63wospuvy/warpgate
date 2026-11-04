@@ -6,7 +6,10 @@ use std::time::Duration;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
-use crate::prompt::{Prompt, ReplyError, parse_reply_text};
+use crate::prompt::{
+    Prompt, ReplyError, format_correction, head_tail_chars, parse_reply, parse_reply_text,
+};
+use crate::redact::redact;
 use crate::types::{AiModelInfo, AiProtocol, AiUsage};
 
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -73,6 +76,38 @@ impl std::fmt::Debug for ProviderEndpoint<'_> {
 pub struct Completion {
     pub reply: Value,
     pub usage: AiUsage,
+}
+
+/// What a provider returned, before it is read as a reply
+enum RawReply {
+    /// Already structured (an Anthropic tool call)
+    Object(Value),
+    /// Text that should hold the JSON object; `cut_off` if the provider
+    /// stopped it at the length limit
+    Text { text: String, cut_off: bool },
+}
+
+struct RawCompletion {
+    reply: RawReply,
+    usage: AiUsage,
+}
+
+/// A second request after a reply that could not be read: the conversation
+/// goes on with that reply and a correction
+#[derive(Clone, Copy)]
+struct Retry<'a> {
+    previous: &'a str,
+    correction: &'a str,
+}
+
+/// The longest earlier reply sent back with a retry
+const MAX_RETRY_ECHO_CHARS: usize = 4000;
+
+fn add_usage(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (None, None) => None,
+        (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+    }
 }
 
 /// Trims whitespace and trailing slashes, lowercases the scheme and host,
@@ -363,11 +398,77 @@ impl AiClient {
         model: &str,
         prompt: &Prompt,
     ) -> Result<Completion, ProviderError> {
-        let result = match endpoint.protocol {
-            AiProtocol::Openai => self.complete_openai(endpoint, model, prompt).await,
-            AiProtocol::Anthropic => self.complete_anthropic(endpoint, model, prompt).await,
+        self.complete_with_retry(endpoint, model, prompt)
+            .await
+            .map_err(|e| e.scrubbed(endpoint.api_key))
+    }
+
+    /// Asks once more when the reply is not the JSON object the prompt asks
+    /// for; only then reads it as plain text (where the format allows)
+    async fn complete_with_retry(
+        &self,
+        endpoint: ProviderEndpoint<'_>,
+        model: &str,
+        prompt: &Prompt,
+    ) -> Result<Completion, ProviderError> {
+        let first = self.complete_raw(endpoint, model, prompt, None).await?;
+        let (text, cut_off) = match first.reply {
+            RawReply::Object(reply) => {
+                return Ok(Completion {
+                    reply,
+                    usage: first.usage,
+                });
+            }
+            RawReply::Text { text, cut_off } => match parse_reply_text(&text) {
+                Ok(reply) => {
+                    return Ok(Completion {
+                        reply,
+                        usage: first.usage,
+                    });
+                }
+                Err(_) => (text, cut_off),
+            },
         };
-        result.map_err(|e| e.scrubbed(endpoint.api_key))
+        tracing::info!(
+            cut_off,
+            reply = %redact(&head_tail_chars(&text, 1000)),
+            "The AI model's reply was not a JSON object, asking again"
+        );
+        let previous = head_tail_chars(&text, MAX_RETRY_ECHO_CHARS);
+        let retry = Retry {
+            previous: &previous,
+            correction: format_correction(cut_off),
+        };
+        let second = self
+            .complete_raw(endpoint, model, prompt, Some(retry))
+            .await?;
+        let reply = match second.reply {
+            RawReply::Object(reply) => reply,
+            RawReply::Text { text, cut_off } => parse_reply(prompt.format, &text, cut_off)?,
+        };
+        Ok(Completion {
+            reply,
+            usage: AiUsage {
+                input_tokens: add_usage(first.usage.input_tokens, second.usage.input_tokens),
+                output_tokens: add_usage(first.usage.output_tokens, second.usage.output_tokens),
+            },
+        })
+    }
+
+    async fn complete_raw(
+        &self,
+        endpoint: ProviderEndpoint<'_>,
+        model: &str,
+        prompt: &Prompt,
+        retry: Option<Retry<'_>>,
+    ) -> Result<RawCompletion, ProviderError> {
+        match endpoint.protocol {
+            AiProtocol::Openai => self.complete_openai(endpoint, model, prompt, retry).await,
+            AiProtocol::Anthropic => {
+                self.complete_anthropic(endpoint, model, prompt, retry)
+                    .await
+            }
+        }
     }
 
     async fn complete_openai(
@@ -375,15 +476,21 @@ impl AiClient {
         endpoint: ProviderEndpoint<'_>,
         model: &str,
         prompt: &Prompt,
-    ) -> Result<Completion, ProviderError> {
+        retry: Option<Retry<'_>>,
+    ) -> Result<RawCompletion, ProviderError> {
         let base = normalize_base_url(endpoint.protocol, endpoint.base_url)?;
         let url = format!("{base}/chat/completions");
+        let mut messages = vec![
+            json!({ "role": "system", "content": prompt.system }),
+            json!({ "role": "user", "content": prompt.user }),
+        ];
+        if let Some(retry) = retry {
+            messages.push(json!({ "role": "assistant", "content": retry.previous }));
+            messages.push(json!({ "role": "user", "content": retry.correction }));
+        }
         let mut body = json!({
             "model": model,
-            "messages": [
-                { "role": "system", "content": prompt.system },
-                { "role": "user", "content": prompt.user },
-            ],
+            "messages": messages,
             "temperature": 0.2,
             "response_format": { "type": "json_object" },
         });
@@ -435,6 +542,7 @@ impl AiClient {
                 .join(""),
             _ => String::new(),
         };
+        let finish_reason = choice.get("finish_reason").and_then(Value::as_str);
         if content.trim().is_empty() {
             if let Some(refusal) = message.get("refusal").and_then(Value::as_str) {
                 return Err(ProviderError::InvalidResponse(format!(
@@ -442,18 +550,18 @@ impl AiClient {
                     truncate(refusal, MAX_ERROR_MESSAGE_CHARS)
                 )));
             }
-            let reason = choice
-                .get("finish_reason")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown");
+            let reason = finish_reason.unwrap_or("unknown");
             return Err(ProviderError::InvalidResponse(format!(
                 "the model returned no content (finish reason: {reason})"
             )));
         }
 
         let usage = value.get("usage").unwrap_or(&Value::Null);
-        Ok(Completion {
-            reply: parse_reply_text(&content)?,
+        Ok(RawCompletion {
+            reply: RawReply::Text {
+                text: content,
+                cut_off: finish_reason == Some("length"),
+            },
             usage: AiUsage {
                 input_tokens: usage_number(usage, &["prompt_tokens", "input_tokens"]),
                 output_tokens: usage_number(usage, &["completion_tokens", "output_tokens"]),
@@ -466,15 +574,19 @@ impl AiClient {
         endpoint: ProviderEndpoint<'_>,
         model: &str,
         prompt: &Prompt,
-    ) -> Result<Completion, ProviderError> {
+        retry: Option<Retry<'_>>,
+    ) -> Result<RawCompletion, ProviderError> {
         let base = normalize_base_url(endpoint.protocol, endpoint.base_url)?;
+        let mut messages = vec![json!({ "role": "user", "content": prompt.user })];
+        if let Some(retry) = retry {
+            messages.push(json!({ "role": "assistant", "content": retry.previous }));
+            messages.push(json!({ "role": "user", "content": retry.correction }));
+        }
         let body = json!({
             "model": model,
             "max_tokens": ANTHROPIC_MAX_TOKENS,
             "system": prompt.system,
-            "messages": [
-                { "role": "user", "content": prompt.user },
-            ],
+            "messages": messages,
             "tools": [{
                 "name": prompt.format.tool_name(),
                 "description": prompt.format.tool_description(),
@@ -502,10 +614,15 @@ impl AiClient {
             .then(|| block.get("input"))
             .flatten()
         });
+        let stop_reason = value.get("stop_reason").and_then(Value::as_str);
+        let cut_off = stop_reason == Some("max_tokens");
         let reply = match tool_input {
-            Some(input @ Value::Object(_)) => input.clone(),
+            Some(input @ Value::Object(_)) => RawReply::Object(input.clone()),
             // a stringified input
-            Some(Value::String(text)) => parse_reply_text(text)?,
+            Some(Value::String(text)) => RawReply::Text {
+                text: text.clone(),
+                cut_off,
+            },
             _ => {
                 let text = blocks
                     .iter()
@@ -514,20 +631,17 @@ impl AiClient {
                     .collect::<Vec<_>>()
                     .join("\n");
                 if text.trim().is_empty() {
-                    let reason = value
-                        .get("stop_reason")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown");
+                    let reason = stop_reason.unwrap_or("unknown");
                     return Err(ProviderError::InvalidResponse(format!(
                         "the model returned no proposal (stop reason: {reason})"
                     )));
                 }
-                parse_reply_text(&text)?
+                RawReply::Text { text, cut_off }
             }
         };
 
         let usage = value.get("usage").unwrap_or(&Value::Null);
-        Ok(Completion {
+        Ok(RawCompletion {
             reply,
             usage: AiUsage {
                 input_tokens: usage_number(usage, &["input_tokens"]),
@@ -812,6 +926,104 @@ mod tests {
         assert_eq!(request.body["response_format"]["type"], "json_object");
         assert_eq!(request.body["messages"][0]["role"], "system");
         assert_eq!(request.body["messages"][1]["content"], "user");
+    }
+
+    fn openai_endpoint(url: &str) -> ProviderEndpoint<'_> {
+        ProviderEndpoint {
+            protocol: AiProtocol::Openai,
+            base_url: url,
+            api_key: "k",
+        }
+    }
+
+    fn openai_text(content: &str, finish_reason: &str) -> (u16, String) {
+        (
+            200,
+            json!({
+                "choices": [{"message": {"content": content}, "finish_reason": finish_reason}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 10},
+            })
+            .to_string(),
+        )
+    }
+
+    #[tokio::test]
+    async fn unreadable_reply_is_asked_for_once_more() {
+        let (url, log) = mock_server(Arc::new(|_, i| {
+            if i == 0 {
+                openai_text("Sure, I will check the disk.", "stop")
+            } else {
+                openai_text(REPLY, "stop")
+            }
+        }))
+        .await;
+        let completion = client()
+            .complete(openai_endpoint(&url), "m", &prompt())
+            .await
+            .unwrap();
+        assert_eq!(completion.reply["message"], "Check disk");
+        assert_eq!(completion.usage.input_tokens, Some(200));
+        assert_eq!(completion.usage.output_tokens, Some(20));
+        let log = log.lock().unwrap();
+        assert_eq!(log.len(), 2);
+        let messages = &log[1].body["messages"];
+        assert_eq!(messages[2]["role"], "assistant");
+        assert_eq!(messages[2]["content"], "Sure, I will check the disk.");
+        assert_eq!(messages[3]["role"], "user");
+        assert!(
+            messages[3]["content"]
+                .as_str()
+                .unwrap()
+                .contains("not a single valid JSON object")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cut_off_reply_is_asked_for_more_briefly() {
+        let (url, log) = mock_server(Arc::new(|_, i| {
+            if i == 0 {
+                openai_text(r#"{"message":"Check disk","commands":[{"comm"#, "length")
+            } else {
+                openai_text(REPLY, "stop")
+            }
+        }))
+        .await;
+        client()
+            .complete(openai_endpoint(&url), "m", &prompt())
+            .await
+            .unwrap();
+        let log = log.lock().unwrap();
+        assert!(
+            log[1].body["messages"][3]["content"]
+                .as_str()
+                .unwrap()
+                .contains("cut off")
+        );
+    }
+
+    #[tokio::test]
+    async fn after_one_retry_sql_reads_plain_text_and_commands_fail() {
+        let (url, log) = mock_server(Arc::new(|_, _| {
+            openai_text("Có 42 dòng:\n```sql\nSELECT count(*) FROM t\n```", "stop")
+        }))
+        .await;
+        let sql_prompt = Prompt {
+            format: crate::prompt::ReplyFormat::Sql,
+            ..prompt()
+        };
+        let completion = client()
+            .complete(openai_endpoint(&url), "m", &sql_prompt)
+            .await
+            .unwrap();
+        assert_eq!(completion.reply["sql"], "SELECT count(*) FROM t");
+        assert_eq!(log.lock().unwrap().len(), 2);
+
+        let error = client()
+            .complete(openai_endpoint(&url), "m", &prompt())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ProviderError::Reply(ReplyError::NoJson)));
+        assert_eq!(log.lock().unwrap().len(), 4);
     }
 
     #[tokio::test]

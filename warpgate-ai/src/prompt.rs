@@ -59,6 +59,26 @@ impl ReplyFormat {
         }
     }
 
+    /// A reply written as plain text instead of JSON, where that can be read
+    /// safely: for SQL, the text is the message and a fenced block the
+    /// statement (Warpgate still classifies it before anything runs).
+    /// A broken JSON reply is not plain text.
+    fn plain_text_reply(self, text: &str) -> Option<Value> {
+        let text = text.trim();
+        if self != Self::Sql || text.is_empty() || text.contains("\"message\"") {
+            return None;
+        }
+        let (message, sql) = match text.split_once("```") {
+            Some((before, rest)) => {
+                let rest = rest.split_once('\n').map_or("", |(_, body)| body);
+                let (sql, after) = rest.split_once("```").unwrap_or((rest, ""));
+                (format!("{}\n{}", before.trim(), after.trim()), sql.trim())
+            }
+            None => (text.to_owned(), ""),
+        };
+        Some(json!({ "message": message.trim(), "sql": sql }))
+    }
+
     pub fn schema(self) -> Value {
         match self {
             Self::Commands => reply_schema(),
@@ -328,6 +348,8 @@ pub fn build_prompt(request: &AiAssistRequest, options: PromptOptions) -> Prompt
 pub enum ReplyError {
     #[error("the model's reply did not contain a JSON object")]
     NoJson,
+    #[error("the model's reply was cut off before it finished")]
+    CutOff,
     #[error("the model's reply was not valid: {0}")]
     Invalid(String),
 }
@@ -342,8 +364,57 @@ struct RawReply {
     done: Option<Value>,
 }
 
-/// Finds the first balanced `{…}` in `text`, honoring JSON strings
-fn extract_json_object(text: &str) -> Option<&str> {
+/// Fixes the slips models make inside JSON strings: raw line breaks and
+/// control characters, and backslashes that don't start a JSON escape
+/// (`'\s'` in a regex, `\_` in a LIKE pattern)
+fn repair_json(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut in_string = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if !in_string {
+            in_string = c == '"';
+            out.push(c);
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = false;
+                out.push(c);
+            }
+            '\\' => match chars.peek() {
+                Some('"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' | 'u') => {
+                    out.push(c);
+                    out.extend(chars.next());
+                }
+                _ => out.push_str("\\\\"),
+            },
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Parses `text` as a JSON object, repairing it if needed
+fn parse_object(text: &str) -> Option<Value> {
+    match serde_json::from_str::<Value>(text) {
+        Ok(value @ Value::Object(_)) => Some(value),
+        Ok(_) => None,
+        Err(_) => match serde_json::from_str::<Value>(&repair_json(text)) {
+            Ok(value @ Value::Object(_)) => Some(value),
+            _ => None,
+        },
+    }
+}
+
+/// Finds the first balanced `{…}` in `text` that parses, honoring JSON strings
+fn find_json_object(text: &str) -> Option<Value> {
     let mut search_from = 0;
     while let Some(offset) = text.get(search_from..)?.find('{') {
         let start = search_from + offset;
@@ -366,9 +437,8 @@ fn extract_json_object(text: &str) -> Option<&str> {
                 '}' => {
                     depth -= 1;
                     if depth == 0 {
-                        let candidate = text.get(start..=start + i)?;
-                        if serde_json::from_str::<Value>(candidate).is_ok() {
-                            return Some(candidate);
+                        if let Some(value) = parse_object(text.get(start..=start + i)?) {
+                            return Some(value);
                         }
                         break;
                     }
@@ -394,13 +464,39 @@ fn strip_code_fences(text: &str) -> &str {
 /// Parses free-form model text into a reply value
 pub fn parse_reply_text(text: &str) -> Result<Value, ReplyError> {
     let body = strip_code_fences(text);
-    if let Ok(value @ Value::Object(_)) = serde_json::from_str::<Value>(body) {
-        return Ok(value);
+    parse_object(body)
+        .or_else(|| find_json_object(body))
+        .or_else(|| find_json_object(text))
+        .ok_or(ReplyError::NoJson)
+}
+
+/// The follow-up asking the model to resend an unreadable reply
+pub const fn format_correction(cut_off: bool) -> &'static str {
+    if cut_off {
+        "Your previous reply was cut off before it finished. Reply again, more briefly, with only the JSON object in the required format."
+    } else {
+        "Your previous reply could not be read: it was not a single valid JSON object in the required format. Reply again with only that JSON object and nothing before or after it. Inside strings, write line breaks as \\n and backslashes as \\\\."
     }
-    let candidate = extract_json_object(body)
-        .or_else(|| extract_json_object(text))
-        .ok_or(ReplyError::NoJson)?;
-    serde_json::from_str(candidate).map_err(|e| ReplyError::Invalid(e.to_string()))
+}
+
+/// [`parse_reply_text`], falling back to the format's reading of plain text
+/// when the model ignored the JSON instructions. `cut_off`: the provider
+/// stopped the reply at its length limit.
+pub fn parse_reply(format: ReplyFormat, text: &str, cut_off: bool) -> Result<Value, ReplyError> {
+    let result = parse_reply_text(text).or_else(|error| {
+        if cut_off {
+            return Err(ReplyError::CutOff);
+        }
+        format.plain_text_reply(text).ok_or(error)
+    });
+    if let Err(error) = &result {
+        tracing::warn!(
+            %error,
+            reply = %redact(&head_tail_chars(text, 1000)),
+            "Could not read the AI model's reply"
+        );
+    }
+    result
 }
 
 pub(crate) fn value_as_string(value: Option<&Value>) -> String {
@@ -646,6 +742,17 @@ mod tests {
         assert_eq!(parse_reply_text(leading_brace).unwrap()["message"], "x");
 
         assert_eq!(parse_reply_text("no json here"), Err(ReplyError::NoJson));
+
+        // slips inside strings: a raw line break, regex / LIKE backslashes
+        let sloppy = "{\"message\": \"Lọc\", \"sql\": \"SELECT *\nFROM t WHERE name ~ '\\s+x' OR code LIKE 'a\\_%'\"}";
+        let value = parse_reply_text(sloppy).unwrap();
+        assert_eq!(
+            value["sql"],
+            "SELECT *\nFROM t WHERE name ~ '\\s+x' OR code LIKE 'a\\_%'"
+        );
+        // valid escapes are kept
+        let value = parse_reply_text(r#"{"message": "a\"b\\c\u00e9\n"}"#).unwrap();
+        assert_eq!(value["message"], "a\"b\\c\u{e9}\n");
         assert_eq!(parse_reply_text("{\"message\": "), Err(ReplyError::NoJson));
     }
 
@@ -682,5 +789,32 @@ mod tests {
         // `done` defaults to "nothing left to run"
         let reply = validate_reply(&json!({"message": "x", "commands": ["ls"]})).unwrap();
         assert!(!reply.done);
+    }
+
+    #[test]
+    fn sql_replies_in_plain_text_are_read() {
+        let text = "Đây là truy vấn lọc:\n```sql\nSELECT * FROM t WHERE x = 1\n```\nChạy thử nhé.";
+        let value = parse_reply(ReplyFormat::Sql, text, false).unwrap();
+        assert_eq!(value["sql"], "SELECT * FROM t WHERE x = 1");
+        assert_eq!(value["message"], "Đây là truy vấn lọc:\nChạy thử nhé.");
+
+        let value = parse_reply(ReplyFormat::Sql, "Có 42 sản phẩm.", false).unwrap();
+        assert_eq!(value["message"], "Có 42 sản phẩm.");
+        assert_eq!(value["sql"], "");
+
+        // broken JSON is not plain text, and shell commands never fall back
+        let cut = r#"{"message": "Lọc theo giá", "sql": "SELECT * FROM t WHERE"#;
+        assert_eq!(
+            parse_reply(ReplyFormat::Sql, cut, false),
+            Err(ReplyError::NoJson)
+        );
+        assert_eq!(
+            parse_reply(ReplyFormat::Sql, cut, true),
+            Err(ReplyError::CutOff)
+        );
+        assert_eq!(
+            parse_reply(ReplyFormat::Commands, "run ls", false),
+            Err(ReplyError::NoJson)
+        );
     }
 }
