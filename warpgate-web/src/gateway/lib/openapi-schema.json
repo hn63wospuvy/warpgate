@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Warpgate HTTP proxy",
-    "version": "v0.30.3-80-g05279d2f-modified"
+    "version": "v0.30.3-82-g9d6264ca-modified"
   },
   "servers": [
     {
@@ -2581,7 +2581,7 @@
     },
     "/ai/sql": {
       "post": {
-        "summary": "Asks the AI for one SQL statement answering the user's question in the\ndatabase console",
+        "summary": "Asks the AI to answer the user's question in the database console, with\none SQL statement to run or from the result of the last run",
         "requestBody": {
           "content": {
             "application/json; charset=utf-8": {
@@ -3197,8 +3197,7 @@
           "provider_id",
           "model",
           "session_id",
-          "engine",
-          "question"
+          "engine"
         ],
         "properties": {
           "provider_id": {
@@ -3220,8 +3219,8 @@
           },
           "question": {
             "type": "string",
-            "maxLength": 4000,
-            "minLength": 1
+            "description": "Absent when the console reports a run and asks the model to go on",
+            "maxLength": 4000
           },
           "history": {
             "type": "array",

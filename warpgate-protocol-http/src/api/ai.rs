@@ -411,7 +411,10 @@ async fn serve_sql(
         Err(refusal) => return Ok(refusal.into()),
     };
 
-    let question = redact(&truncate(body.question.trim(), MAX_LOGGED_GOAL_CHARS));
+    let question = body.question.as_deref().map_or_else(
+        || "(continuing after a run)".to_owned(),
+        |q| redact(&truncate(q.trim(), MAX_LOGGED_GOAL_CHARS)),
+    );
     let engine = body.engine;
     let result = match AiClient::shared() {
         Ok(client) => {
@@ -507,8 +510,8 @@ impl Api {
         })))
     }
 
-    /// Asks the AI for one SQL statement answering the user's question in the
-    /// database console
+    /// Asks the AI to answer the user's question in the database console, with
+    /// one SQL statement to run or from the result of the last run
     #[oai(path = "/ai/sql", method = "post", operation_id = "ai_sql")]
     async fn api_sql(
         &self,

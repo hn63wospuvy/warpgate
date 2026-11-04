@@ -197,7 +197,8 @@ export interface AiSqlRequest {
     model: string
     session_id: string
     engine: AiSqlEngine
-    question: string
+    /** Absent to have the AI assess the last run */
+    question?: string
     history: AiSqlTurn[]
     server_version?: string
     database?: string

@@ -59,9 +59,11 @@
 
     const MODEL_KEY = 'warpgateAiModel'
     const AUTO_KEY = 'warpgateAiSqlAuto'
-    const SAMPLE_ROWS = 20
+    const SAMPLE_ROWS = 50
     const SAMPLE_CELL_CHARS = 200
-    const SAMPLE_MAX_CHARS = 4000
+    const SAMPLE_MAX_CHARS = 8000
+    /** Read-only statements run in a row before the loop waits for a click */
+    const MAX_AUTO_ROUNDS = 8
     const modelKey = (m: AiModelInfo) => `${m.provider_id}/${m.model}`
 
     function readStorage(key: string): string | null {
@@ -85,7 +87,8 @@
             availability.models[0] ??
             null,
     )
-    let autoPref = $state(readStorage(AUTO_KEY) === '1')
+    // On unless the user turned it off
+    let autoPref = $state(readStorage(AUTO_KEY) !== '0')
     const autoRun = $derived(availability.allow_auto_run && autoPref)
 
     type RunState =
@@ -103,14 +106,20 @@
               sql: string | null
               readOnly: boolean
               run: RunState
+              /** Auto-run stopped here after MAX_AUTO_ROUNDS */
+              paused: boolean
           }
         | { id: number; kind: 'error'; text: string }
+    type AssistantEntry = Extract<Entry, { kind: 'assistant' }>
 
     let entries = $state<Entry[]>([])
     /** What the model is shown: the conversation in chronological order */
     let turns: AiSqlTurn[] = []
     let nextId = 0
-    let busy = $state(false)
+    /** What the loop is doing; null when it waits for the user */
+    let busy = $state<'asking' | 'running' | 'reading' | null>(null)
+    /** Bumped by stop()/reset() so stale async work can tell it was cancelled */
+    let generation = 0
     let input = $state('')
     let inputEl: HTMLTextAreaElement | undefined = $state()
     let scroller: HTMLDivElement | undefined = $state()
@@ -216,12 +225,15 @@
         }
     }
 
-    async function runEntry(entry: Entry) {
-        if (entry.kind !== 'assistant' || !entry.sql) {
-            return
+    /** Runs a proposal in the console; true if it ran (even if it failed) */
+    async function runEntry(entry: AssistantEntry): Promise<boolean> {
+        if (!entry.sql) {
+            return false
         }
         const sql = entry.sql
+        const gen = generation
         entry.run = { state: 'running' }
+        entry.paused = false
         let result: DbQueryResult | null = null
         try {
             result = await onRun(sql)
@@ -232,24 +244,25 @@
                 failed: true,
                 text: messageOf(e),
             }
-            return
+            return false
         }
         if (!result) {
             entry.run = { state: 'cancelled' }
-            return
+            return false
         }
         entry.run = describeRun(result)
         turns.push({ kind: 'run', ...runTurn(sql, result) })
+        return gen === generation
     }
 
-    async function ask(question: string) {
-        const text = question.trim()
-        if (!text || !model || busy) {
-            return
+    /** One request: the user's question, or (null) the last run to assess */
+    async function request(
+        question: string | null,
+    ): Promise<AssistantEntry | null> {
+        if (!model) {
+            return null
         }
-        busy = true
-        entries.push({ id: nextId++, kind: 'user', text })
-        scrollToEnd()
+        const gen = generation
         const controller = new AbortController()
         abort = controller
         try {
@@ -267,7 +280,7 @@
                     model: model.model,
                     session_id: ai.sessionId,
                     engine: ai.engine,
-                    question: text,
+                    question: question ?? undefined,
                     history: turns,
                     server_version: ai.serverVersion ?? undefined,
                     database: info.database || undefined,
@@ -281,7 +294,12 @@
                 },
                 controller.signal,
             )
-            turns.push({ kind: 'user', text })
+            if (gen !== generation) {
+                return null
+            }
+            if (question !== null) {
+                turns.push({ kind: 'user', text: question })
+            }
             turns.push({
                 kind: 'assistant',
                 text: response.message,
@@ -294,27 +312,90 @@
                 sql: response.sql,
                 readOnly: response.read_only,
                 run: { state: 'idle' },
+                paused: false,
             })
-            const entry = entries[entries.length - 1]
             scrollToEnd()
-            if (entry && response.sql && response.read_only && autoRun) {
-                busy = false
-                await runEntry(entry)
-            }
+            const entry = entries[entries.length - 1]
+            return entry?.kind === 'assistant' ? entry : null
         } catch (e) {
-            if (!controller.signal.aborted) {
+            if (gen === generation && !controller.signal.aborted) {
                 entries.push({
                     id: nextId++,
                     kind: 'error',
                     text: messageOf(e),
                 })
             }
+            return null
         } finally {
             if (abort === controller) {
                 abort = null
             }
-            busy = false
-            scrollToEnd()
+        }
+    }
+
+    /**
+     * Like the terminal assistant: read-only proposals run right away and
+     * every result goes back to the AI, until it answers without a statement,
+     * a statement needs the user's click, or after MAX_AUTO_ROUNDS.
+     */
+    async function converse(question: string | null) {
+        const gen = generation
+        let autoRounds = 0
+        let next = question
+        try {
+            for (;;) {
+                busy = next === null ? 'reading' : 'asking'
+                const entry = await request(next)
+                next = null
+                if (!entry || gen !== generation) {
+                    return
+                }
+                if (!entry.sql || !entry.readOnly || !autoRun) {
+                    return
+                }
+                if (autoRounds >= MAX_AUTO_ROUNDS) {
+                    entry.paused = true
+                    return
+                }
+                autoRounds++
+                busy = 'running'
+                if (!(await runEntry(entry)) || gen !== generation) {
+                    return
+                }
+            }
+        } finally {
+            if (gen === generation) {
+                busy = null
+                scrollToEnd()
+            }
+        }
+    }
+
+    function ask(question: string) {
+        const text = question.trim()
+        if (!text || !model || busy) {
+            return
+        }
+        entries.push({ id: nextId++, kind: 'user', text })
+        scrollToEnd()
+        void converse(text)
+    }
+
+    /** The Run button: the user's go-ahead, so the AI then reads the result */
+    async function runClicked(entry: AssistantEntry) {
+        if (busy) {
+            return
+        }
+        const gen = generation
+        busy = 'running'
+        const ran = await runEntry(entry)
+        if (gen !== generation) {
+            return
+        }
+        if (ran && model) {
+            await converse(null)
+        } else {
+            busy = null
         }
     }
 
@@ -325,21 +406,24 @@
         const text = input
         input = ''
         autosize()
-        void ask(text)
+        ask(text)
     }
 
     function stop() {
+        generation++
         abort?.abort()
         abort = null
-        busy = false
+        busy = null
         entries.push({ id: nextId++, kind: 'error', text: 'Stopped.' })
     }
 
     function reset() {
+        generation++
         abort?.abort()
+        abort = null
         entries = []
         turns = []
-        busy = false
+        busy = null
         inputEl?.focus()
     }
 
@@ -403,7 +487,7 @@
                 class:on={autoRun}
                 aria-pressed={autoRun}
                 onclick={toggleAuto}
-                title="Run proposed queries that Warpgate classifies as read-only right away"
+                title="Run read-only queries right away and let the AI answer from their results"
             >
                 <ShieldCheck size={13} />Auto-run reads
             </button>
@@ -431,8 +515,9 @@
                     (the table you have open first)
                     {availability.send_terminal_output
                         ? ' and the first rows of results you run from here'
-                        : ', never the rows'}, and proposes one SQL statement
-                    for you to review and run.
+                        : ', never the rows'}. Read-only queries run right away
+                    and it answers from the results; anything that may change
+                    data waits for you to run it.
                 </p>
                 <div class="examples">
                     {#each EXAMPLES as example (example)}
@@ -501,8 +586,9 @@
                                     type="button"
                                     class="run-btn"
                                     class:danger={!entry.readOnly}
-                                    disabled={entry.run.state === 'running'}
-                                    onclick={() => runEntry(entry)}
+                                    disabled={!!busy ||
+                                        entry.run.state === 'running'}
+                                    onclick={() => runClicked(entry)}
                                 >
                                     {#if entry.run.state === 'running'}
                                         <LoaderCircle size={13} class="spin" />
@@ -530,7 +616,7 @@
                                         <button
                                             type="button"
                                             class="fix-btn"
-                                            disabled={busy}
+                                            disabled={!!busy}
                                             onclick={() =>
                                                 ask(
                                                     'That statement failed. Explain the error and fix it.',
@@ -542,15 +628,21 @@
                                 </div>
                             {:else if entry.run.state === 'cancelled'}
                                 <div class="run-status">Not run</div>
+                            {:else if entry.paused}
+                                <div class="run-status">
+                                    Paused after {MAX_AUTO_ROUNDS} queries in a
+                                    row. Run it to continue.
+                                </div>
                             {/if}
                         </div>
                     {/if}
                 </div>
             {/if}
         {/each}
-        {#if busy}
+        {#if busy && busy !== 'running'}
             <div class="msg thinking">
-                <LoaderCircle size={14} class="spin" />Writing a query…
+                <LoaderCircle size={14} class="spin" />
+                {busy === 'reading' ? 'Reading the result…' : 'Thinking…'}
             </div>
         {/if}
     </div>
