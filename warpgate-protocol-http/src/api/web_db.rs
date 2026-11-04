@@ -47,9 +47,10 @@ enum CreateWebDbSessionResponse {
     NotFound,
     #[oai(status = 429)]
     TooManyRequests,
-    /// Could not connect to the database
-    #[oai(status = 502)]
-    BadGateway(PlainText<String>),
+    /// Could not connect to the database. Not 502: Cloudflare replaces an
+    /// origin's 502 with its own error page, which hides the reason.
+    #[oai(status = 424)]
+    UpstreamFailed(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -75,8 +76,8 @@ enum WebDbListTablesResponse {
     #[oai(status = 404)]
     NotFound,
     /// The database returned an error
-    #[oai(status = 502)]
-    BadGateway(PlainText<String>),
+    #[oai(status = 424)]
+    UpstreamFailed(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -87,8 +88,8 @@ enum WebDbTableStructureResponse {
     #[oai(status = 404)]
     NotFound,
     /// The database returned an error
-    #[oai(status = 502)]
-    BadGateway(PlainText<String>),
+    #[oai(status = 424)]
+    UpstreamFailed(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -98,8 +99,8 @@ enum WebDbListDatabasesResponse {
     #[oai(status = 404)]
     NotFound,
     /// The database returned an error
-    #[oai(status = 502)]
-    BadGateway(PlainText<String>),
+    #[oai(status = 424)]
+    UpstreamFailed(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -109,8 +110,8 @@ enum WebDbSwitchDatabaseResponse {
     #[oai(status = 404)]
     NotFound,
     /// Could not connect to that database (the session keeps the current one)
-    #[oai(status = 502)]
-    BadGateway(PlainText<String>),
+    #[oai(status = 424)]
+    UpstreamFailed(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -120,8 +121,8 @@ enum WebDbSchemaResponse {
     #[oai(status = 404)]
     NotFound,
     /// The database returned an error
-    #[oai(status = 502)]
-    BadGateway(PlainText<String>),
+    #[oai(status = 424)]
+    UpstreamFailed(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -228,7 +229,7 @@ impl Api {
                 Err(WebDbError::Warpgate(e)) => return Err(e.into()),
                 Err(e) => {
                     warn!(target=%body.target_name, error=%e, "Could not open a web database session");
-                    CreateWebDbSessionResponse::BadGateway(PlainText(e.user_facing_reason()))
+                    CreateWebDbSessionResponse::UpstreamFailed(PlainText(e.user_facing_reason()))
                 }
             },
         )
@@ -299,7 +300,9 @@ impl Api {
             Ok(match session.list_tables().await {
                 Ok(tables) => WebDbListTablesResponse::Ok(Json(tables)),
                 Err(WebDbError::Closed) => WebDbListTablesResponse::NotFound,
-                Err(e) => WebDbListTablesResponse::BadGateway(PlainText(e.user_facing_reason())),
+                Err(e) => {
+                    WebDbListTablesResponse::UpstreamFailed(PlainText(e.user_facing_reason()))
+                }
             })
         })
         .await
@@ -326,7 +329,9 @@ impl Api {
             Ok(match session.list_databases().await {
                 Ok(databases) => WebDbListDatabasesResponse::Ok(Json(databases)),
                 Err(WebDbError::Closed) => WebDbListDatabasesResponse::NotFound,
-                Err(e) => WebDbListDatabasesResponse::BadGateway(PlainText(e.user_facing_reason())),
+                Err(e) => {
+                    WebDbListDatabasesResponse::UpstreamFailed(PlainText(e.user_facing_reason()))
+                }
             })
         })
         .await
@@ -355,7 +360,7 @@ impl Api {
                 Ok(info) => WebDbSwitchDatabaseResponse::Ok(Json(info)),
                 Err(WebDbError::Closed) => WebDbSwitchDatabaseResponse::NotFound,
                 Err(e) => {
-                    WebDbSwitchDatabaseResponse::BadGateway(PlainText(e.user_facing_reason()))
+                    WebDbSwitchDatabaseResponse::UpstreamFailed(PlainText(e.user_facing_reason()))
                 }
             })
         })
@@ -383,7 +388,7 @@ impl Api {
             Ok(match session.schema_overview().await {
                 Ok(columns) => WebDbSchemaResponse::Ok(Json(columns)),
                 Err(WebDbError::Closed) => WebDbSchemaResponse::NotFound,
-                Err(e) => WebDbSchemaResponse::BadGateway(PlainText(e.user_facing_reason())),
+                Err(e) => WebDbSchemaResponse::UpstreamFailed(PlainText(e.user_facing_reason())),
             })
         })
         .await
@@ -413,7 +418,7 @@ impl Api {
                 Ok(Some(structure)) => WebDbTableStructureResponse::Ok(Json(structure)),
                 Ok(None) | Err(WebDbError::Closed) => WebDbTableStructureResponse::NotFound,
                 Err(e) => {
-                    WebDbTableStructureResponse::BadGateway(PlainText(e.user_facing_reason()))
+                    WebDbTableStructureResponse::UpstreamFailed(PlainText(e.user_facing_reason()))
                 }
             })
         })
@@ -446,7 +451,7 @@ impl Api {
     }
 }
 
-async fn bad_gateway_text(response: Response) -> poem::Result<PlainText<String>> {
+async fn upstream_failed_text(response: Response) -> poem::Result<PlainText<String>> {
     Ok(PlainText(
         response
             .into_body()
@@ -481,7 +486,9 @@ impl ReparseForwardedResponse for WebDbListTablesResponse {
         match response.status() {
             StatusCode::OK => Ok(Self::Ok(Json(parse_forwarded_body(response).await?))),
             StatusCode::NOT_FOUND => Ok(Self::NotFound),
-            StatusCode::BAD_GATEWAY => Ok(Self::BadGateway(bad_gateway_text(response).await?)),
+            StatusCode::FAILED_DEPENDENCY => {
+                Ok(Self::UpstreamFailed(upstream_failed_text(response).await?))
+            }
             _ => Err(forwarded_error(response).await),
         }
     }
@@ -492,7 +499,9 @@ impl ReparseForwardedResponse for WebDbTableStructureResponse {
         match response.status() {
             StatusCode::OK => Ok(Self::Ok(Json(parse_forwarded_body(response).await?))),
             StatusCode::NOT_FOUND => Ok(Self::NotFound),
-            StatusCode::BAD_GATEWAY => Ok(Self::BadGateway(bad_gateway_text(response).await?)),
+            StatusCode::FAILED_DEPENDENCY => {
+                Ok(Self::UpstreamFailed(upstream_failed_text(response).await?))
+            }
             _ => Err(forwarded_error(response).await),
         }
     }
@@ -513,7 +522,9 @@ impl ReparseForwardedResponse for WebDbListDatabasesResponse {
         match response.status() {
             StatusCode::OK => Ok(Self::Ok(Json(parse_forwarded_body(response).await?))),
             StatusCode::NOT_FOUND => Ok(Self::NotFound),
-            StatusCode::BAD_GATEWAY => Ok(Self::BadGateway(bad_gateway_text(response).await?)),
+            StatusCode::FAILED_DEPENDENCY => {
+                Ok(Self::UpstreamFailed(upstream_failed_text(response).await?))
+            }
             _ => Err(forwarded_error(response).await),
         }
     }
@@ -524,7 +535,9 @@ impl ReparseForwardedResponse for WebDbSwitchDatabaseResponse {
         match response.status() {
             StatusCode::OK => Ok(Self::Ok(Json(parse_forwarded_body(response).await?))),
             StatusCode::NOT_FOUND => Ok(Self::NotFound),
-            StatusCode::BAD_GATEWAY => Ok(Self::BadGateway(bad_gateway_text(response).await?)),
+            StatusCode::FAILED_DEPENDENCY => {
+                Ok(Self::UpstreamFailed(upstream_failed_text(response).await?))
+            }
             _ => Err(forwarded_error(response).await),
         }
     }
@@ -535,7 +548,9 @@ impl ReparseForwardedResponse for WebDbSchemaResponse {
         match response.status() {
             StatusCode::OK => Ok(Self::Ok(Json(parse_forwarded_body(response).await?))),
             StatusCode::NOT_FOUND => Ok(Self::NotFound),
-            StatusCode::BAD_GATEWAY => Ok(Self::BadGateway(bad_gateway_text(response).await?)),
+            StatusCode::FAILED_DEPENDENCY => {
+                Ok(Self::UpstreamFailed(upstream_failed_text(response).await?))
+            }
             _ => Err(forwarded_error(response).await),
         }
     }

@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Warpgate Web Admin",
-    "version": "v0.30.0-modified"
+    "version": "v0.30.3-80-g05279d2f-modified"
   },
   "servers": [
     {
@@ -5384,8 +5384,8 @@
               }
             }
           },
-          "502": {
-            "description": "The provider could not be reached or returned an error",
+          "424": {
+            "description": "The provider could not be reached or returned an error (not 502, which\nCloudflare replaces with its own error page)",
             "content": {
               "application/json; charset=utf-8": {
                 "schema": {

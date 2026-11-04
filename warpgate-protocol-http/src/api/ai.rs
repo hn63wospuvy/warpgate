@@ -74,9 +74,10 @@ pub enum AiAssistApiResponse {
     NotFound(Json<AiErrorBody>),
     #[oai(status = 429)]
     TooManyRequests(Json<AiErrorBody>),
-    /// The provider failed or its reply could not be used
-    #[oai(status = 502)]
-    BadGateway(Json<AiErrorBody>),
+    /// The provider failed or its reply could not be used (not 502, which
+    /// Cloudflare replaces with its own error page)
+    #[oai(status = 424)]
+    UpstreamFailed(Json<AiErrorBody>),
 }
 
 #[derive(ApiResponse)]
@@ -92,8 +93,8 @@ pub enum AiSqlApiResponse {
     #[oai(status = 429)]
     TooManyRequests(Json<AiErrorBody>),
     /// The provider failed or its reply could not be used
-    #[oai(status = 502)]
-    BadGateway(Json<AiErrorBody>),
+    #[oai(status = 424)]
+    UpstreamFailed(Json<AiErrorBody>),
 }
 
 impl ReparseForwardedResponse for AiSqlApiResponse {
@@ -103,7 +104,7 @@ impl ReparseForwardedResponse for AiSqlApiResponse {
             403 => Self::Forbidden(Json(parse_forwarded_body(response).await?)),
             404 => Self::NotFound(Json(parse_forwarded_body(response).await?)),
             429 => Self::TooManyRequests(Json(parse_forwarded_body(response).await?)),
-            502 => Self::BadGateway(Json(parse_forwarded_body(response).await?)),
+            424 => Self::UpstreamFailed(Json(parse_forwarded_body(response).await?)),
             _ => return Err(forwarded_error(response).await),
         })
     }
@@ -126,7 +127,7 @@ impl ReparseForwardedResponse for AiAssistApiResponse {
             403 => Self::Forbidden(Json(parse_forwarded_body(response).await?)),
             404 => Self::NotFound(Json(parse_forwarded_body(response).await?)),
             429 => Self::TooManyRequests(Json(parse_forwarded_body(response).await?)),
-            502 => Self::BadGateway(Json(parse_forwarded_body(response).await?)),
+            424 => Self::UpstreamFailed(Json(parse_forwarded_body(response).await?)),
             _ => return Err(forwarded_error(response).await),
         })
     }
@@ -172,7 +173,7 @@ enum Refusal {
     Forbidden(&'static str),
     NotFound,
     TooManyRequests,
-    BadGateway(&'static str),
+    UpstreamFailed(&'static str),
 }
 
 impl From<Refusal> for AiAssistApiResponse {
@@ -181,7 +182,9 @@ impl From<Refusal> for AiAssistApiResponse {
             Refusal::Forbidden(message) => Self::forbidden(message),
             Refusal::NotFound => Self::not_found(),
             Refusal::TooManyRequests => Self::TooManyRequests(Json(AiErrorBody::new(TOO_MANY))),
-            Refusal::BadGateway(message) => Self::BadGateway(Json(AiErrorBody::new(message))),
+            Refusal::UpstreamFailed(message) => {
+                Self::UpstreamFailed(Json(AiErrorBody::new(message)))
+            }
         }
     }
 }
@@ -193,7 +196,7 @@ impl From<Refusal> for AiSqlApiResponse {
             Refusal::Forbidden(message) => Self::Forbidden(body(message)),
             Refusal::NotFound => Self::NotFound(body("Session not found")),
             Refusal::TooManyRequests => Self::TooManyRequests(body(TOO_MANY)),
-            Refusal::BadGateway(message) => Self::BadGateway(body(message)),
+            Refusal::UpstreamFailed(message) => Self::UpstreamFailed(body(message)),
         }
     }
 }
@@ -233,7 +236,7 @@ async fn usable_provider(
                 error = %error.user_facing_reason(),
                 "Could not read the AI provider's API key"
             );
-            Ok(Err(Refusal::BadGateway(
+            Ok(Err(Refusal::UpstreamFailed(
                 "The AI provider is not configured correctly",
             )))
         }
@@ -325,7 +328,7 @@ async fn serve_assist(
                 %error,
                 "AI assistant request failed"
             );
-            Ok(AiAssistApiResponse::BadGateway(Json(AiErrorBody::new(
+            Ok(AiAssistApiResponse::UpstreamFailed(Json(AiErrorBody::new(
                 error.to_string(),
             ))))
         }
@@ -464,7 +467,7 @@ async fn serve_sql(
                 %error,
                 "AI query assistant request failed"
             );
-            Ok(AiSqlApiResponse::BadGateway(Json(AiErrorBody::new(
+            Ok(AiSqlApiResponse::UpstreamFailed(Json(AiErrorBody::new(
                 error.to_string(),
             ))))
         }

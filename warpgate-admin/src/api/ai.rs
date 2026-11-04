@@ -143,9 +143,10 @@ enum DiscoverModelsResponse {
     BadRequest(Json<AiErrorBody>),
     #[oai(status = 404)]
     NotFound(Json<AiErrorBody>),
-    /// The provider could not be reached or returned an error
-    #[oai(status = 502)]
-    BadGateway(Json<AiErrorBody>),
+    /// The provider could not be reached or returned an error (not 502, which
+    /// Cloudflare replaces with its own error page)
+    #[oai(status = 424)]
+    UpstreamFailed(Json<AiErrorBody>),
 }
 
 const NAME_TAKEN: &str = "An AI provider with this name already exists";
@@ -312,7 +313,7 @@ fn provider_error(error: &ProviderError) -> DiscoverModelsResponse {
     let body = Json(AiErrorBody::new(error.to_string()));
     match error {
         ProviderError::InvalidUrl(_) => DiscoverModelsResponse::BadRequest(body),
-        _ => DiscoverModelsResponse::BadGateway(body),
+        _ => DiscoverModelsResponse::UpstreamFailed(body),
     }
 }
 
