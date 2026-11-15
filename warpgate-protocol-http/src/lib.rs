@@ -24,6 +24,7 @@ use poem::session::ServerSession;
 use poem::web::Data;
 use poem::{Endpoint, EndpointExt, FromRequest, IntoEndpoint, IntoResponse, Route, Server};
 use poem_openapi::OpenApiService;
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use tokio::sync::Mutex;
 use tracing::{Instrument, warn};
 use warpgate_admin::admin_api_app;
@@ -42,6 +43,7 @@ use warpgate_common_http::{
 };
 use warpgate_core::{ProtocolServer, Services};
 use warpgate_db_entities::Parameters::RecordingsStorageConfig;
+use warpgate_db_entities::WorkspaceSession;
 use warpgate_tls::TlsCertificateAndPrivateKey;
 use warpgate_web::Assets;
 use warpgate_web_desktop::WebDesktopClientManager;
@@ -117,6 +119,22 @@ impl ProtocolServer for HTTPProtocolServer {
                 HeaderValue::from_static("max-age=86400"),
             )
         };
+
+        // The browsers of non-persistent web SSH sessions went away with the previous
+        // process; those sessions are over (their leftover shells get cleaned up later)
+        if let Err(error) = WorkspaceSession::Entity::update_many()
+            .col_expr(
+                WorkspaceSession::Column::Ended,
+                sea_orm::sea_query::Expr::value(Some(time::OffsetDateTime::now_utc())),
+            )
+            .filter(WorkspaceSession::Column::Ended.is_null())
+            .filter(WorkspaceSession::Column::Persistent.eq(false))
+            .filter(WorkspaceSession::Column::Kind.eq("ssh"))
+            .exec(&self.services.db)
+            .await
+        {
+            warn!(%error, "Failed to end the previous run's temporary workspace sessions");
+        }
 
         let (cookie_max_age, session_max_age) = {
             let config = self.services.config.lock().await;

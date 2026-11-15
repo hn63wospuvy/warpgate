@@ -19,6 +19,7 @@ mod web_db;
 mod web_desktop;
 mod web_ssh;
 pub mod web_ssh_sftp;
+mod workspace_sessions;
 
 pub fn get() -> impl OpenApi {
     (
@@ -37,5 +38,6 @@ pub fn get() -> impl OpenApi {
         web_desktop::Api,
         web_db::Api,
         ai::Api,
+        workspace_sessions::Api,
     )
 }

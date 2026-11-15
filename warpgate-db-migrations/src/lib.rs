@@ -103,6 +103,7 @@ mod m00096_user_email_disabled;
 mod m00097_log_entry_level;
 mod m00098_recording_list_indexes;
 mod m00099_ai_assistant;
+mod m00100_workspace_sessions;
 
 pub(crate) mod helpers;
 
@@ -211,6 +212,7 @@ impl MigratorTrait for Migrator {
             Box::new(m00097_log_entry_level::Migration),
             Box::new(m00098_recording_list_indexes::Migration),
             Box::new(m00099_ai_assistant::Migration),
+            Box::new(m00100_workspace_sessions::Migration),
         ]
     }
 }

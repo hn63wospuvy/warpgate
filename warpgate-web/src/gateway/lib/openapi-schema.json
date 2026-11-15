@@ -2,7 +2,7 @@
   "openapi": "3.0.0",
   "info": {
     "title": "Warpgate HTTP proxy",
-    "version": "v0.30.3-82-g9d6264ca-modified"
+    "version": "v0.30.3-84-gd702107f-modified"
   },
   "servers": [
     {
@@ -2736,6 +2736,335 @@
         ],
         "operationId": "ai_assist"
       }
+    },
+    "/workspace-sessions": {
+      "get": {
+        "summary": "The user's own sessions and those shared with them, most recently used first",
+        "parameters": [
+          {
+            "name": "target_id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "query",
+            "required": false,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceSessionInfo"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "get_workspace_sessions"
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorkspaceSessionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSessionInfo"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": "No such target, or it has no web client that supports sessions"
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "create_workspace_session"
+      }
+    },
+    "/workspace-sessions/{id}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSessionInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "get_workspace_session"
+      },
+      "patch": {
+        "summary": "Rename, share or unshare (owner only)",
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkspaceSessionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSessionInfo"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the owner can change a session"
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "update_workspace_session"
+      },
+      "delete": {
+        "summary": "Ends the session for everyone: its shells exit (owner only)",
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "403": {
+            "description": ""
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "delete_workspace_session"
+      }
+    },
+    "/workspace-sessions/{id}/state": {
+      "get": {
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSessionState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "get_workspace_session_state"
+      },
+      "put": {
+        "summary": "Replaces the saved client state (last write wins)",
+        "parameters": [
+          {
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "in": "path",
+            "required": true,
+            "deprecated": false,
+            "explode": true
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json; charset=utf-8": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveWorkspaceSessionStateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json; charset=utf-8": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSessionState"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Shared read-only"
+          },
+          "404": {
+            "description": ""
+          },
+          "413": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "TokenSecurityScheme": []
+          },
+          {
+            "CookieSecurityScheme": []
+          },
+          {
+            "ClusterSecurityScheme": []
+          }
+        ],
+        "operationId": "save_workspace_session_state"
+      }
     }
   },
   "components": {
@@ -3761,6 +4090,31 @@
           "target_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "workspace_session_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Show this workspace session (reattaching to the user's live session for it, if any)"
+          }
+        }
+      },
+      "CreateWorkspaceSessionBody": {
+        "type": "object",
+        "title": "CreateWorkspaceSessionBody",
+        "required": [
+          "target_id"
+        ],
+        "properties": {
+          "target_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "persistent": {
+            "type": "boolean",
+            "description": "Keep running with no browser attached until ended (web SSH). Default true."
           }
         }
       },
@@ -4673,6 +5027,16 @@
           }
         }
       },
+      "SaveWorkspaceSessionStateBody": {
+        "type": "object",
+        "title": "SaveWorkspaceSessionStateBody",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {}
+        }
+      },
       "SetupState": {
         "type": "object",
         "title": "SetupState",
@@ -5122,6 +5486,24 @@
           }
         }
       },
+      "UpdateWorkspaceSessionBody": {
+        "type": "object",
+        "title": "UpdateWorkspaceSessionBody",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "persistent": {
+            "type": "boolean"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "share_mode": {
+            "$ref": "#/components/schemas/WorkspaceShareMode"
+          }
+        }
+      },
       "UserRequireCredentialsPolicy": {
         "type": "object",
         "title": "UserRequireCredentialsPolicy",
@@ -5198,6 +5580,111 @@
             "$ref": "#/components/schemas/TargetKind"
           }
         }
+      },
+      "WorkspaceSessionInfo": {
+        "type": "object",
+        "title": "WorkspaceSessionInfo",
+        "required": [
+          "id",
+          "target_id",
+          "target_name",
+          "target_kind",
+          "kind",
+          "name",
+          "owner_username",
+          "is_owner",
+          "can_control",
+          "persistent",
+          "shared",
+          "share_mode",
+          "created",
+          "last_used",
+          "live"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "target_name": {
+            "type": "string"
+          },
+          "target_kind": {
+            "$ref": "#/components/schemas/TargetKind"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/WorkspaceSessionKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner_username": {
+            "type": "string"
+          },
+          "is_owner": {
+            "type": "boolean"
+          },
+          "can_control": {
+            "type": "boolean",
+            "description": "The current user may type / run queries / edit (owner, or shared with control)"
+          },
+          "persistent": {
+            "type": "boolean"
+          },
+          "shared": {
+            "type": "boolean"
+          },
+          "share_mode": {
+            "$ref": "#/components/schemas/WorkspaceShareMode"
+          },
+          "created": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_used": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "live": {
+            "type": "boolean",
+            "description": "Someone has it open on this Warpgate node right now"
+          }
+        }
+      },
+      "WorkspaceSessionKind": {
+        "type": "string",
+        "enum": [
+          "ssh",
+          "db"
+        ]
+      },
+      "WorkspaceSessionState": {
+        "type": "object",
+        "title": "WorkspaceSessionState",
+        "required": [
+          "state",
+          "version"
+        ],
+        "properties": {
+          "state": {
+            "description": "Opaque client state"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "WorkspaceShareMode": {
+        "type": "string",
+        "enum": [
+          "view",
+          "control"
+        ]
       }
     },
     "securitySchemes": {

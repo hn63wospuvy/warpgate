@@ -479,7 +479,7 @@ impl ManagedSession for WebDbSession {
         self.user_id
     }
 
-    fn on_removed(&self) {
+    fn on_removed(self: Arc<Self>) {
         self.cancel.cancel();
     }
 }

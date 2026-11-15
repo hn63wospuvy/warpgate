@@ -22,10 +22,14 @@ use warpgate_web_clients_common::{ManagedSession, Sheddable, WebSession};
 
 use crate::protocol::ServerMessage;
 use crate::sftp::{BRIDGE_BUFFER, SftpChannel, SftpError, run_bridge};
+use crate::tmux;
+use crate::workspace::WorkspaceBinding;
 
 /// Chunks of SFTP channel output queued for the SFTP client before the event relay waits.
 const SFTP_INBOUND_QUEUE: usize = 64;
 const SFTP_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+/// Stdin of a helper command goes to the target in chunks of this size
+const EXEC_STDIN_CHUNK: usize = 32 * 1024;
 
 /// Terminal output ring: the byte stream is droppable, so an idle/slow client's backlog is
 /// capped at the most recent [`OUTPUT_BUFFER_CAPACITY`] output messages.
@@ -39,6 +43,56 @@ impl Sheddable for ServerMessage {
 
 pub struct PendingHostKey {
     pub reply: oneshot::Sender<bool>,
+}
+
+/// Output of a helper command channel (see [`WebSshSession::exec`])
+pub enum ExecEvent {
+    Stdout(Bytes),
+    Stderr(Bytes),
+    Exit(u32),
+    Closed,
+}
+
+#[derive(Debug, Default)]
+pub struct ExecOutput {
+    pub exit_status: Option<u32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+impl ExecOutput {
+    pub fn succeeded(&self) -> bool {
+        self.exit_status == Some(0)
+    }
+
+    pub fn stdout_text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+
+    /// stderr (or stdout) for an error message
+    pub fn error_text(&self) -> String {
+        let text = if self.stderr.is_empty() {
+            &self.stdout
+        } else {
+            &self.stderr
+        };
+        let text = String::from_utf8_lossy(text).trim().to_owned();
+        match self.exit_status {
+            Some(code) if text.is_empty() => format!("exit status {code}"),
+            _ if text.is_empty() => "the command did not complete".into(),
+            _ => text,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ExecError {
+    #[error("not connected to the target")]
+    NotConnected,
+    #[error("could not run a command on the target: {0}")]
+    Failed(String),
+    #[error("timed out running a command on the target")]
+    Timeout,
 }
 
 pub struct WebSshSession {
@@ -62,6 +116,16 @@ pub struct WebSshSession {
     sftp: Mutex<Option<Arc<SftpChannel>>>,
     /// Where output of the SFTP channel goes instead of the WebSocket.
     sftp_route: std::sync::Mutex<Option<(Uuid, mpsc::Sender<Bytes>)>>,
+    /// Helper command channels (tmux probe, install, …) and where their output goes
+    exec_routes: std::sync::Mutex<HashMap<Uuid, mpsc::UnboundedSender<ExecEvent>>>,
+    /// The tmux found by the last probe; new shells of a persistent session run in it
+    tmux: std::sync::Mutex<Option<String>>,
+    /// Shell channels running in tmux, and the tmux session of each
+    tmux_channels: std::sync::Mutex<HashMap<Uuid, String>>,
+    /// Serializes tmux probes and installs
+    tmux_lock: Mutex<()>,
+    /// The workspace session this session shows; its shells run in tmux when possible
+    workspace: Option<WorkspaceBinding>,
 }
 
 impl WebSshSession {
@@ -76,6 +140,7 @@ impl WebSshSession {
         cancel: CancellationToken,
         command_tx: UnboundedSender<(RCCommand, Option<RCCommandReply>)>,
         recordings: Arc<SessionRecordings>,
+        workspace: Option<WorkspaceBinding>,
     ) -> Self {
         Self {
             core: WebSession::new(
@@ -99,7 +164,22 @@ impl WebSshSession {
             connected: AtomicBool::new(false),
             sftp: Mutex::new(None),
             sftp_route: std::sync::Mutex::new(None),
+            exec_routes: std::sync::Mutex::new(HashMap::new()),
+            tmux: std::sync::Mutex::new(None),
+            tmux_channels: std::sync::Mutex::new(HashMap::new()),
+            tmux_lock: Mutex::new(()),
+            workspace,
         }
+    }
+
+    pub const fn workspace(&self) -> Option<&WorkspaceBinding> {
+        self.workspace.as_ref()
+    }
+
+    pub fn view_only(&self) -> bool {
+        self.workspace
+            .as_ref()
+            .is_some_and(WorkspaceBinding::view_only)
     }
 
     pub fn username(&self) -> &str {
@@ -154,6 +234,9 @@ impl WebSshSession {
     }
 
     pub async fn end_channel(&self, channel_id: Uuid) {
+        if let Ok(mut channels) = self.tmux_channels.lock() {
+            channels.remove(&channel_id);
+        }
         self.channel_audits.lock().await.remove(&channel_id);
         self.shell_channels
             .lock()
@@ -171,11 +254,20 @@ impl WebSshSession {
         Some(rx)
     }
 
-    pub async fn open_shell_channel(&self, cols: u32, rows: u32) -> Option<Uuid> {
+    /// Opens a shell; with `tmux_session`, one attached to that tmux session (created
+    /// first if `create`).
+    pub async fn open_shell_channel(
+        &self,
+        cols: u32,
+        rows: u32,
+        tmux_session: Option<String>,
+        create: bool,
+    ) -> Option<Uuid> {
         let target_session_id = self.target_session_id.get()?;
         let channel_id = Uuid::new_v4();
 
-        info!(session=%self.id(), channel=%channel_id, "Opening session channel");
+        let tmux = tmux_session.and_then(|name| Some((self.tmux_path()?, name)));
+        info!(session=%self.id(), channel=%channel_id, tmux=?tmux.as_ref().map(|t| &t.1), "Opening session channel");
 
         let pty_request = make_pty_request(cols, rows);
         let mut audit = ChannelAudit::new(channel_id);
@@ -194,11 +286,250 @@ impl WebSshSession {
             channel_id,
             ChannelOperation::RequestPty(pty_request),
         ));
-        self.command(RCCommand::Channel(
-            channel_id,
-            ChannelOperation::RequestShell,
-        ));
+        if let Some((path, name)) = tmux {
+            self.command(RCCommand::Channel(
+                channel_id,
+                ChannelOperation::RequestExec(tmux::attach_command(
+                    &path,
+                    &name,
+                    create,
+                    u32::from(cols),
+                    u32::from(rows),
+                    self.view_only(),
+                )),
+            ));
+            if let Ok(mut channels) = self.tmux_channels.lock() {
+                channels.insert(channel_id, name);
+            }
+        } else {
+            self.command(RCCommand::Channel(
+                channel_id,
+                ChannelOperation::RequestShell,
+            ));
+        }
         Some(channel_id)
+    }
+
+    pub fn tmux_path(&self) -> Option<String> {
+        self.tmux.lock().ok()?.clone()
+    }
+
+    pub fn tmux_session_of(&self, channel_id: Uuid) -> Option<String> {
+        self.tmux_channels.lock().ok()?.get(&channel_id).cloned()
+    }
+
+    /// Whether a tmux session is shown by one of this session's shells
+    pub fn has_tmux_session(&self, name: &str) -> bool {
+        self.tmux_channels
+            .lock()
+            .is_ok_and(|channels| channels.values().any(|n| n == name))
+    }
+
+    /// Finds tmux on the target and lists the shells of this workspace session there,
+    /// ending the leftovers of ended workspace sessions on the way.
+    pub async fn probe_tmux(&self) -> Result<tmux::Probe, ExecError> {
+        let _guard = self.tmux_lock.lock().await;
+        let mut probe = self.probe_tmux_locked().await?;
+        let Some(workspace) = &self.workspace else {
+            probe.sessions.clear();
+            return Ok(probe);
+        };
+        let ended = workspace.ended_prefixes().await;
+        let (leftovers, live): (Vec<_>, Vec<_>) = probe
+            .sessions
+            .into_iter()
+            .partition(|s| ended.iter().any(|prefix| s.name.starts_with(prefix)));
+        if !leftovers.is_empty() {
+            info!(session=%self.id(), count=leftovers.len(), "Ending shells of ended workspace sessions");
+            self.kill_tmux_sessions(leftovers.into_iter().map(|s| s.name).collect())
+                .await;
+        }
+        let prefix = workspace.prefix();
+        probe.sessions = live
+            .into_iter()
+            .filter(|s| s.name.starts_with(&prefix))
+            .collect();
+        Ok(probe)
+    }
+
+    async fn probe_tmux_locked(&self) -> Result<tmux::Probe, ExecError> {
+        let output = self
+            .exec(tmux::probe_command(), None, Duration::from_secs(20))
+            .await?;
+        let probe = tmux::parse_probe(&output.stdout_text());
+        if probe.os.is_empty() {
+            return Err(ExecError::Failed(output.error_text()));
+        }
+        if let Ok(mut tmux) = self.tmux.lock() {
+            tmux.clone_from(&probe.tmux);
+        }
+        Ok(probe)
+    }
+
+    /// Ends all shells of the workspace session on the target
+    pub async fn end_workspace_shells(&self) {
+        let (Some(workspace), Some(path)) = (&self.workspace, self.tmux_path()) else {
+            return;
+        };
+        if let Err(error) = self
+            .exec(
+                tmux::kill_prefix_command(&path, &workspace.prefix()),
+                None,
+                Duration::from_secs(10),
+            )
+            .await
+        {
+            warn!(session=%self.id(), %error, "Failed to end the workspace shells");
+        }
+    }
+
+    /// Installs the bundled tmux into the user's home on the target, then probes again.
+    pub async fn install_tmux(&self) -> Result<tmux::Probe, ExecError> {
+        let _guard = self.tmux_lock.lock().await;
+        let probe = self.probe_tmux_locked().await?;
+        if probe.tmux.is_some() {
+            return Ok(probe);
+        }
+        let Some(gz) = probe.bundled_binary() else {
+            return Err(ExecError::Failed(format!(
+                "no bundled tmux for {} {}",
+                probe.os, probe.arch
+            )));
+        };
+        let binary = tmux::decompress(gz).map_err(|e| ExecError::Failed(e.to_string()))?;
+        info!(session=%self.id(), arch=%probe.arch, "Installing the bundled tmux on the target");
+        let output = self
+            .exec(
+                tmux::install_command(),
+                Some(Bytes::from(binary)),
+                Duration::from_secs(120),
+            )
+            .await?;
+        if !output.succeeded() {
+            return Err(ExecError::Failed(output.error_text()));
+        }
+        let probe = self.probe_tmux_locked().await?;
+        if probe.tmux.is_none() {
+            return Err(ExecError::Failed(
+                "tmux was copied but does not run on the target (is the home directory mounted noexec?)"
+                    .into(),
+            ));
+        }
+        Ok(probe)
+    }
+
+    /// Ends tmux sessions on the target (their shells and programs exit)
+    pub async fn kill_tmux_sessions(&self, names: Vec<String>) {
+        let Some(path) = self.tmux_path() else {
+            return;
+        };
+        if names.is_empty() {
+            return;
+        }
+        if let Err(error) = self
+            .exec(
+                tmux::kill_command(&path, &names),
+                None,
+                Duration::from_secs(10),
+            )
+            .await
+        {
+            warn!(session=%self.id(), %error, "Failed to end tmux sessions");
+        }
+    }
+
+    /// Runs a helper command on the target in its own channel (no PTY), feeding it
+    /// `stdin` and collecting its output.
+    pub async fn exec(
+        &self,
+        command: String,
+        stdin: Option<Bytes>,
+        timeout: Duration,
+    ) -> Result<ExecOutput, ExecError> {
+        if self.target_session_id.get().is_none() || !self.connected.load(Ordering::Relaxed) {
+            return Err(ExecError::NotConnected);
+        }
+        let channel_id = Uuid::new_v4();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        if let Ok(mut routes) = self.exec_routes.lock() {
+            routes.insert(channel_id, tx);
+        }
+
+        let run = async {
+            let opened = self
+                .command(RCCommand::Channel(channel_id, ChannelOperation::OpenShell))
+                .ok_or(ExecError::NotConnected)?;
+            match opened.await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => return Err(ExecError::Failed(error.to_string())),
+                Err(_) => return Err(ExecError::NotConnected),
+            }
+            self.send_command(RCCommand::Channel(
+                channel_id,
+                ChannelOperation::RequestExec(command),
+            ));
+            if let Some(stdin) = stdin {
+                let mut offset = 0;
+                while offset < stdin.len() {
+                    let end = (offset + EXEC_STDIN_CHUNK).min(stdin.len());
+                    self.send_command(RCCommand::Channel(
+                        channel_id,
+                        ChannelOperation::Data(stdin.slice(offset..end)),
+                    ));
+                    offset = end;
+                }
+            }
+            self.send_command(RCCommand::Channel(channel_id, ChannelOperation::Eof));
+
+            let mut output = ExecOutput::default();
+            while let Some(event) = rx.recv().await {
+                match event {
+                    ExecEvent::Stdout(data) => output.stdout.extend_from_slice(&data),
+                    ExecEvent::Stderr(data) => output.stderr.extend_from_slice(&data),
+                    ExecEvent::Exit(code) => output.exit_status = Some(code),
+                    ExecEvent::Closed => break,
+                }
+            }
+            Ok(output)
+        };
+        let result = match tokio::time::timeout(timeout, run).await {
+            Ok(result) => result,
+            Err(_) => {
+                self.close_channel(channel_id);
+                Err(ExecError::Timeout)
+            }
+        };
+        if let Ok(mut routes) = self.exec_routes.lock() {
+            routes.remove(&channel_id);
+        }
+        result
+    }
+
+    fn send_command(&self, cmd: RCCommand) {
+        let _ = self.command_tx.send((cmd, None));
+    }
+
+    /// Feeds a helper command if `channel_id` is one; `false` otherwise. The route is
+    /// dropped when its channel closes.
+    pub fn route_exec_event(&self, channel_id: Uuid, event: ExecEvent) -> bool {
+        let Ok(mut routes) = self.exec_routes.lock() else {
+            return false;
+        };
+        let closed = matches!(event, ExecEvent::Closed);
+        let Some(tx) = routes.get(&channel_id) else {
+            return false;
+        };
+        let _ = tx.send(event);
+        if closed {
+            routes.remove(&channel_id);
+        }
+        true
+    }
+
+    pub fn is_exec_channel(&self, channel_id: Uuid) -> bool {
+        self.exec_routes
+            .lock()
+            .is_ok_and(|routes| routes.contains_key(&channel_id))
     }
 
     /// Tell a (re)attaching browser which shells are still open, ahead of their buffered
@@ -211,13 +542,19 @@ impl WebSshSession {
         self.push_front(
             channels
                 .into_iter()
-                .map(|channel_id| ServerMessage::ChannelOpened { channel_id })
+                .map(|channel_id| ServerMessage::ChannelOpened {
+                    channel_id,
+                    tmux_session: self.tmux_session_of(channel_id),
+                })
                 .collect(),
         )
         .await;
     }
 
     pub async fn send_input(&self, channel_id: Uuid, data: Bytes) {
+        if self.view_only() {
+            return;
+        }
         if let Some(audit) = self.channel_audits.lock().await.get_mut(&channel_id) {
             audit.on_input(&data).await;
         }
@@ -413,8 +750,25 @@ impl ManagedSession for WebSshSession {
         self.core.user_id()
     }
 
-    fn on_removed(&self) {
-        self.core.abort();
+    /// Closed or reaped. Shells in tmux keep running for the workspace session, unless
+    /// this is its owner leaving a non-persistent one: that ends the workspace session.
+    /// (Shells that can't be reached now are ended by a later session's probe.)
+    fn on_removed(self: Arc<Self>) {
+        let ends_workspace = self
+            .workspace
+            .as_ref()
+            .is_some_and(|w| w.owner && !self.is_persistent());
+        if !ends_workspace {
+            self.core.abort();
+            return;
+        }
+        tokio::spawn(async move {
+            self.end_workspace_shells().await;
+            if let Some(workspace) = &self.workspace {
+                workspace.mark_ended().await;
+            }
+            self.core.abort();
+        });
     }
 }
 

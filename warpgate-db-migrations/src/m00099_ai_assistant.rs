@@ -155,8 +155,14 @@ mod tests {
         .unwrap();
         assert!(Parameters::Entity::get(&db).await.unwrap().ai_enabled);
 
-        migrate_database_down(&db, 1).await.unwrap();
-        migrate_database_up(&db, 1).await.unwrap();
+        // down past this migration (and the ones after it), then back
+        let later = <crate::Migrator as sea_orm_migration::MigratorTrait>::migrations()
+            .iter()
+            .rev()
+            .position(|m| m.name() == "m00099_ai_assistant")
+            .unwrap() as u32;
+        migrate_database_down(&db, later + 1).await.unwrap();
+        migrate_database_up(&db, later + 1).await.unwrap();
         assert!(!Parameters::Entity::get(&db).await.unwrap().ai_enabled);
         assert!(
             AiProvider::Entity::find()

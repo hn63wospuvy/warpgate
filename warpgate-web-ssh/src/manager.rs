@@ -5,6 +5,7 @@ use russh::keys::PublicKeyBase64;
 use tokio::sync::mpsc::Receiver;
 use tokio_util::sync::CancellationToken;
 use tracing::{Instrument, debug, error, info_span, warn};
+use uuid::Uuid;
 use warpgate_common::{TargetSSHOptions, UserFacingReason, UserSessionId, WarpgateError};
 use warpgate_core::{Services, TargetAuthorization};
 use warpgate_db_entities::Parameters;
@@ -14,12 +15,13 @@ use warpgate_protocol_ssh::{
     RCEvent, RCState, RemoteClient, RemoteClientHandles, SshClientError, resolve_approved_ssh_chain,
 };
 use warpgate_web_clients_common::{
-    ClientManager, LiveSessionPhase, register_provisional_web_client_session,
+    ClientManager, LiveSessionPhase, ManagedSession, register_provisional_web_client_session,
     run_web_client_lifecycle,
 };
 
 use crate::protocol::ServerMessage;
-use crate::session::{PendingHostKey, WebSshSession};
+use crate::session::{ExecEvent, PendingHostKey, WebSshSession};
+use crate::workspace::WorkspaceBinding;
 
 const MAX_SESSIONS_PER_USER: usize = 100;
 
@@ -43,6 +45,8 @@ impl WebSshClientManager {
         services: &Services,
         authorization: TargetAuthorization,
         remote_address: Option<SocketAddr>,
+        persistent: bool,
+        workspace: Option<WorkspaceBinding>,
     ) -> Result<UserSessionId, WarpgateError> {
         let authorization = authorization.narrow::<TargetSSHOptions>()?;
         let user_id = authorization.user_info().id;
@@ -76,8 +80,10 @@ impl WebSshClientManager {
             cancel,
             command_tx,
             services.recordings.clone(),
+            workspace,
         ));
         session.forward_cancellation(abort_tx);
+        session.set_persistent(persistent);
 
         if let Err(error) = self
             .try_insert(session.clone(), MAX_SESSIONS_PER_USER)
@@ -104,6 +110,92 @@ impl WebSshClientManager {
         debug!(session=%session_id, user=%username, target=%target_name, "Web-SSH session created");
 
         Ok(session_id)
+    }
+}
+
+impl WebSshClientManager {
+    /// The live sessions showing a workspace session (one per user who has it open)
+    pub async fn workspace_sessions(&self, workspace_id: Uuid) -> Vec<Arc<WebSshSession>> {
+        self.all_sessions()
+            .await
+            .into_iter()
+            .filter(|s| s.workspace().is_some_and(|w| w.id == workspace_id))
+            .collect()
+    }
+
+    /// The user's live session showing a workspace session, to reattach to
+    pub async fn user_workspace_session(
+        &self,
+        user_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Option<Arc<WebSshSession>> {
+        self.workspace_sessions(workspace_id)
+            .await
+            .into_iter()
+            .find(|s| s.user_id() == user_id)
+    }
+
+    /// Tells the other viewers of a workspace session that it has a new shell
+    pub async fn notify_shells_changed(&self, from: UserSessionId) {
+        let sessions = self.all_sessions().await;
+        let Some(workspace_id) = sessions
+            .iter()
+            .find(|s| s.id() == from)
+            .and_then(|s| s.workspace().map(|w| w.id))
+        else {
+            return;
+        };
+        for session in sessions {
+            if session.id() != from && session.workspace().is_some_and(|w| w.id == workspace_id) {
+                session.push(ServerMessage::ShellsChanged).await;
+            }
+        }
+    }
+
+    /// Ends a workspace session's shells and closes every live session showing it.
+    /// Returns false if no live session could reach the target (a later probe cleans up).
+    pub async fn end_workspace(&self, workspace_id: Uuid) -> bool {
+        let sessions = self.workspace_sessions(workspace_id).await;
+        let mut ended = false;
+        for session in &sessions {
+            if session.tmux_path().is_some() {
+                session.end_workspace_shells().await;
+                ended = true;
+                break;
+            }
+        }
+        for session in sessions {
+            self.remove_session(session.id()).await;
+        }
+        ended
+    }
+
+    /// Applies a sharing change to the live sessions of a workspace session: viewers that
+    /// may no longer see it are closed.
+    pub async fn update_workspace_access(
+        &self,
+        workspace_id: Uuid,
+        shared: bool,
+        view_only: bool,
+        persistent: bool,
+    ) {
+        for session in self.workspace_sessions(workspace_id).await {
+            let Some(workspace) = session.workspace() else {
+                continue;
+            };
+            if workspace.owner {
+                session.set_persistent(persistent);
+                continue;
+            }
+            if !shared {
+                self.remove_session(session.id()).await;
+                continue;
+            }
+            if workspace.view_only() != view_only {
+                workspace.set_view_only(view_only);
+                session.push(ServerMessage::Access { view_only }).await;
+            }
+        }
     }
 }
 
@@ -158,6 +250,15 @@ async fn relay_events(
             RCEvent::State(RCState::Disconnected) => {
                 session.set_connected(false);
             }
+            RCEvent::Output(channel_id, data)
+                if session.route_exec_event(channel_id, ExecEvent::Stdout(data.clone())) => {}
+            RCEvent::ExtendedData { channel, data, .. }
+                if session.route_exec_event(channel, ExecEvent::Stderr(data.clone())) => {}
+            RCEvent::ExitStatus(channel_id, code)
+                if session.route_exec_event(channel_id, ExecEvent::Exit(code)) => {}
+            RCEvent::Eof(channel_id) if session.is_exec_channel(channel_id) => {}
+            RCEvent::Close(channel_id) | RCEvent::ChannelFailure(channel_id)
+                if session.route_exec_event(channel_id, ExecEvent::Closed) => {}
             RCEvent::Output(channel_id, data) => {
                 if session.route_sftp_output(channel_id, data.clone()).await {
                     continue;

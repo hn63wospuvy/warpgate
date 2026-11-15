@@ -14,7 +14,7 @@ use std::net::SocketAddr;
 use std::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::{SinkExt, StreamExt};
 use poem::web::websocket::{CloseCode, Message, WebSocketStream};
@@ -201,6 +201,10 @@ pub struct WebSession<M> {
     /// Out-of-band activity (e.g. an HTTP file transfer) that must keep the session alive
     /// even when no WebSocket is attached; see [`WebSession::hold_alive`].
     activity: Arc<AtomicUsize>,
+    /// Runs in the background: never reaped for lack of an attached browser, only closed
+    /// when the user ends it (or the backend connection ends).
+    persistent: Arc<AtomicBool>,
+    created_at: SystemTime,
 }
 
 /// Keeps a [`WebSession`] from being reaped by its disconnect timer while alive.
@@ -237,7 +241,31 @@ impl<M: Sheddable + From<SessionPhase>> WebSession<M> {
             disconnect_timer: Mutex::new(None),
             attachment: Mutex::new(AttachmentSlot::default()),
             activity: Arc::new(AtomicUsize::new(0)),
+            persistent: Arc::new(AtomicBool::new(false)),
+            created_at: SystemTime::now(),
         }
+    }
+
+    /// See [`WebSession::persistent`]
+    pub fn set_persistent(&self, persistent: bool) {
+        self.persistent.store(persistent, Ordering::Relaxed);
+    }
+
+    pub fn is_persistent(&self) -> bool {
+        self.persistent.load(Ordering::Relaxed)
+    }
+
+    /// When the session was created, in milliseconds since the Unix epoch
+    pub fn created_at_unix_ms(&self) -> u64 {
+        self.created_at
+            .duration_since(UNIX_EPOCH)
+            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+            .unwrap_or_default()
+    }
+
+    /// Whether a browser is attached right now
+    pub async fn is_attached(&self) -> bool {
+        self.attachment.lock().await.current.is_some()
     }
 
     /// Queue an outbound message and wake any waiting sender.
@@ -333,13 +361,15 @@ impl<M: Sheddable + From<SessionPhase>> WebSession<M> {
     }
 
     /// Arm the grace timer that reaps this session if no client attaches in time.
+    /// A persistent session is checked again each period instead (it may be switched back).
     pub async fn start_disconnect_timer<S: ManagedSession>(&self, registry: ClientManager<S>) {
         let id = self.id;
         let activity = self.activity.clone();
+        let persistent = self.persistent.clone();
         let timer = tokio::spawn(async move {
             loop {
                 tokio::time::sleep(disconnect_grace()).await;
-                if activity.load(Ordering::Acquire) == 0 {
+                if activity.load(Ordering::Acquire) == 0 && !persistent.load(Ordering::Relaxed) {
                     break;
                 }
             }
@@ -412,7 +442,7 @@ pub trait ManagedSession: Send + Sync + 'static {
     fn id(&self) -> UserSessionId;
     fn user_id(&self) -> Uuid;
     /// Invoked when the manager drops this session (abort the backend)
-    fn on_removed(&self);
+    fn on_removed(self: Arc<Self>);
 }
 
 pub async fn register_provisional_web_client_session(
@@ -543,6 +573,22 @@ impl<S: ManagedSession> ClientManager<S> {
             .get(&id)
             .filter(|session| session.user_id() == user.user_id())
             .cloned()
+    }
+
+    /// All live sessions
+    pub async fn all_sessions(&self) -> Vec<Arc<S>> {
+        self.sessions.lock().await.values().cloned().collect()
+    }
+
+    /// All live sessions of a user
+    pub async fn user_sessions(&self, user: &FullUserAuthorization) -> Vec<Arc<S>> {
+        self.sessions
+            .lock()
+            .await
+            .values()
+            .filter(|session| session.user_id() == user.user_id())
+            .cloned()
+            .collect()
     }
 
     pub async fn try_insert(

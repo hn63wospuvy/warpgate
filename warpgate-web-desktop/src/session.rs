@@ -164,7 +164,7 @@ impl ManagedSession for WebDesktopSession {
         self.core.user_id()
     }
 
-    fn on_removed(&self) {
+    fn on_removed(self: Arc<Self>) {
         self.core.abort();
     }
 }
