@@ -15,6 +15,10 @@
         DropdownMenu,
         DropdownToggle,
         Input,
+        Modal,
+        ModalBody,
+        ModalFooter,
+        ModalHeader,
         Tooltip,
     } from '@sveltestrap/sveltestrap'
     import DelayedSpinner from 'common/DelayedSpinner.svelte'
@@ -29,7 +33,12 @@
     import { routeQueryParams } from 'common/helpers'
     import { kindLabel } from 'common/ui/kinds'
     import PageHeader from 'common/ui/PageHeader.svelte'
-    import { api, TargetKind, type TargetSnapshot } from 'gateway/lib/api'
+    import {
+        api,
+        TargetKind,
+        type TargetSnapshot,
+        type WorkspaceSessionInfo,
+    } from 'gateway/lib/api'
     import { untrack } from 'svelte'
     import { get } from 'svelte/store'
     import { replace, router } from 'svelte-spa-router'
@@ -41,6 +50,8 @@
         setOpenTargetsInNewTab,
     } from './lib/store'
     import { openWebDesktopSession, openWebSshSession } from './lib/webSessions'
+    import { listSessions } from './lib/workspaceSessions'
+    import SessionList from './session/SessionList.svelte'
     import ConnectionSheet from './targets/ConnectionSheet.svelte'
     import TargetCard from './targets/TargetCard.svelte'
     import {
@@ -70,7 +81,27 @@
         $serverInfo?.ticketSelfServiceEnabled ?? false,
     )
 
+    // The user's saved sessions and those shared with them
+    let sessions: WorkspaceSessionInfo[] = $state([])
+    // The target whose sessions are being picked from
+    let pickerTarget: TargetSnapshot | undefined = $state()
+    const pickerSessions = $derived(
+        pickerTarget
+            ? sessions.filter(s => s.targetId === pickerTarget?.id)
+            : [],
+    )
+
+    async function loadSessions() {
+        try {
+            sessions = await listSessions()
+        } catch {
+            // the list is a convenience; targets still work without it
+            sessions = []
+        }
+    }
+
     async function load() {
+        void loadSessions()
         try {
             targets = orderForGroupedList(await api.getTargets({}), undefined, {
                 groupId: t => t.group?.id,
@@ -188,8 +219,28 @@
         }
     }
 
+    /** Resume one of the target's sessions, or start one if it has none */
+    function openWithSessions(target: TargetSnapshot, start: () => void) {
+        if (sessions.some(s => s.targetId === target.id)) {
+            pickerTarget = target
+            return
+        }
+        start()
+    }
+
+    function newSession(target: TargetSnapshot) {
+        pickerTarget = undefined
+        if (target.kind === TargetKind.Ssh) {
+            void openInBrowser(target, () => openWebSshSession(target.id))
+        } else {
+            void openInBrowser(target, () => openWebDbSession(target))
+        }
+    }
+
     function openWebSsh(target: TargetSnapshot) {
-        void openInBrowser(target, () => openWebSshSession(target.id))
+        openWithSessions(target, () =>
+            openInBrowser(target, () => openWebSshSession(target.id)),
+        )
     }
 
     function openWebDesktop(target: TargetSnapshot) {
@@ -197,7 +248,9 @@
     }
 
     function openWebDb(target: TargetSnapshot) {
-        void openInBrowser(target, () => openWebDbSession(target))
+        openWithSessions(target, () =>
+            openInBrowser(target, () => openWebDbSession(target)),
+        )
     }
 
     function openHttp(target: TargetSnapshot) {
@@ -340,6 +393,20 @@
         {/if}
     </EmptyState>
 {:else}
+    {#if sessions.length}
+        <section class="group sessions-section">
+            <div class="group-head">
+                <h2>Sessions</h2>
+                <span class="count">{sessions.length}</span>
+            </div>
+            <SessionList
+                {sessions}
+                onEnded={ended =>
+                    (sessions = sessions.filter(s => s.id !== ended.id))}
+            />
+        </section>
+    {/if}
+
     <div class="toolbar">
         <label class="search">
             <Search size={16} />
@@ -442,6 +509,45 @@
     />
 {/if}
 
+{#if pickerTarget}
+    {@const target = pickerTarget}
+    <Modal isOpen={true} toggle={() => (pickerTarget = undefined)}>
+        <ModalHeader toggle={() => (pickerTarget = undefined)}>
+            {target.name}
+        </ModalHeader>
+        <ModalBody>
+            <p class="picker-hint">Resume a session, or start a new one.</p>
+            <SessionList
+                sessions={pickerSessions}
+                showTarget={false}
+                onOpen={() => (pickerTarget = undefined)}
+                onEnded={ended => {
+                    sessions = sessions.filter(s => s.id !== ended.id)
+                    if (!sessions.some(s => s.targetId === target.id)) {
+                        pickerTarget = undefined
+                    }
+                }}
+            />
+        </ModalBody>
+        <ModalFooter>
+            <button
+                type="button"
+                class="btn btn-secondary"
+                onclick={() => (pickerTarget = undefined)}
+            >
+                Cancel
+            </button>
+            <button
+                type="button"
+                class="btn btn-primary"
+                onclick={() => newSession(target)}
+            >
+                New session
+            </button>
+        </ModalFooter>
+    </Modal>
+{/if}
+
 {#if sheetTarget}
     <ConnectionSheet
         target={sheetTarget}
@@ -454,6 +560,11 @@
 {/if}
 
 <style lang="scss">
+    .picker-hint {
+        color: var(--wg-muted);
+        font-size: 13.5px;
+    }
+
     .toolbar {
         display: flex;
         flex-wrap: wrap;

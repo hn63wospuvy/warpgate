@@ -233,6 +233,8 @@
         onCwdChange?: (path: string) => void
         /** false when the on-screen keyboard replaces the device's own keyboard */
         nativeKeyboard?: boolean
+        /** An image was pasted (the page uploads it and pastes its path) */
+        onPasteImage?: (image: File) => void
     }
 
     let {
@@ -244,6 +246,7 @@
         onTitleChange,
         onCwdChange,
         nativeKeyboard = true,
+        onPasteImage,
     }: Props = $props()
 
     const TERMINAL_FONT =
@@ -435,7 +438,106 @@
         }
     }
 
+    // --- Pasting images ------------------------------------------------------
+    // Programs on the target (e.g. Claude Code) can't read this browser's
+    // clipboard, so a pasted image is uploaded and its path pasted instead.
+
+    /** An image in a paste, unless it also carries text (some apps attach a picture of copied text) */
+    function pastedImage(data: DataTransfer | null): File | null {
+        if (!data || data.getData('text/plain')) {
+            return null
+        }
+        for (const item of Array.from(data.items)) {
+            if (item.kind === 'file' && item.type.startsWith('image/')) {
+                return item.getAsFile()
+            }
+        }
+        return null
+    }
+
+    /** Runs before xterm's own paste handler on its textarea */
+    function onPasteCapture(e: ClipboardEvent) {
+        if (!onPasteImage || readOnly) {
+            return
+        }
+        const image = pastedImage(e.clipboardData)
+        if (image) {
+            e.preventDefault()
+            e.stopImmediatePropagation()
+            onPasteImage(image)
+        }
+    }
+
+    /**
+     * Ctrl+V is ^V to the terminal (vim's block select, `quoted-insert`), and
+     * is how Claude Code pastes images. Where the browser lets the page read
+     * the clipboard (Chromium), Ctrl+V with an image in it pastes the image;
+     * otherwise it still sends ^V.
+     */
+    let clipboardReadable = false
+    async function checkClipboardReadable() {
+        try {
+            const status = await navigator.permissions.query({
+                name: 'clipboard-read' as PermissionName,
+            })
+            clipboardReadable =
+                status.state !== 'denied' && !!navigator.clipboard?.read
+            status.onchange = () => {
+                clipboardReadable = status.state !== 'denied'
+            }
+        } catch {
+            // Firefox / Safari: no such permission, reading needs a gesture menu
+            clipboardReadable = false
+        }
+    }
+
+    async function clipboardImage(): Promise<File | null> {
+        try {
+            const items = await navigator.clipboard.read()
+            for (const item of items) {
+                if (item.types.includes('text/plain')) {
+                    return null
+                }
+                const type = item.types.find(t => t.startsWith('image/'))
+                if (type) {
+                    const blob = await item.getType(type)
+                    return new File([blob], 'clipboard', { type })
+                }
+            }
+        } catch {
+            // permission refused or nothing readable
+        }
+        return null
+    }
+
+    terminal.attachCustomKeyEventHandler(e => {
+        if (
+            e.type === 'keydown' &&
+            e.key.toLowerCase() === 'v' &&
+            e.ctrlKey &&
+            !e.shiftKey &&
+            !e.altKey &&
+            !e.metaKey &&
+            onPasteImage &&
+            clipboardReadable &&
+            !readOnly
+        ) {
+            e.preventDefault()
+            clipboardImage().then(image => {
+                if (image) {
+                    onPasteImage(image)
+                } else {
+                    terminal.input('\x16', true)
+                }
+            })
+            return false
+        }
+        return true
+    })
+
     function mountTerminal(el: HTMLDivElement) {
+        el.addEventListener('paste', onPasteCapture, true)
+        void checkClipboardReadable()
         // Open only once the web font is available so xterm measures the right glyph size
         const fontReady = Promise.race([
             document.fonts?.load(`${fontSize}px "JetBrains Mono"`),

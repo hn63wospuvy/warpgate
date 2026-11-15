@@ -1,8 +1,18 @@
 <script lang="ts">
-    import { ArrowLeft, Database, LoaderCircle } from '@lucide/svelte'
+    import {
+        ArrowLeft,
+        Database,
+        LoaderCircle,
+        Share2,
+        Users,
+    } from '@lucide/svelte'
     import DbConsole from 'common/db/DbConsole.svelte'
     import { createRemoteAdapter } from 'common/db/remoteAdapter'
-    import type { DbAdapter } from 'common/db/types'
+    import type {
+        DbAdapter,
+        DbConsolePersistence,
+        DbSavedState,
+    } from 'common/db/types'
     import {
         createWebDbSession,
         getWebDbSession,
@@ -13,13 +23,96 @@
     import { showToast } from 'common/ui/toast'
     import { onDestroy, onMount } from 'svelte'
     import { push } from 'svelte-spa-router'
-    import { api, ResponseError, TargetKind } from './lib/api'
+    import {
+        api,
+        ResponseError,
+        TargetKind,
+        type WorkspaceSessionInfo,
+    } from './lib/api'
+    import SessionSettings from './SessionSettings.svelte'
 
-    // Matches both routes (start & reattach)
+    // Matches both routes (start & reattach), or a workspace session
     interface Props {
         params: { sessionId?: string; targetId?: string }
+        /** The saved session shown here: its queries are kept (and shared) */
+        workspace?: WorkspaceSessionInfo
     }
-    const { params }: Props = $props()
+    const { params, workspace }: Props = $props()
+
+    // svelte-ignore state_referenced_locally
+    let wsInfo = $state<WorkspaceSessionInfo | null>(workspace ?? null)
+    let persistence = $state<DbConsolePersistence | null>(null)
+    let settingsOpen = $state(false)
+
+    /** How often a shared session looks for queries saved by others */
+    const POLL_MS = 4000
+    const SAVE_DELAY_MS = 800
+
+    function makePersistence(
+        info: WorkspaceSessionInfo,
+        initial: DbSavedState | null,
+        initialVersion: number,
+    ): DbConsolePersistence {
+        let version = initialVersion
+        let pending: DbSavedState | null = null
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let saving: Promise<void> = Promise.resolve()
+
+        function flush() {
+            const state = pending
+            pending = null
+            if (!state) {
+                return
+            }
+            saving = saving.then(async () => {
+                try {
+                    const saved = await api.saveWorkspaceSessionState({
+                        id: info.id,
+                        saveWorkspaceSessionStateBody: { state },
+                    })
+                    version = saved.version
+                } catch {
+                    // ended, unshared or offline: the next change tries again
+                }
+            })
+        }
+
+        window.addEventListener('pagehide', flush)
+
+        return {
+            initial,
+            readOnly: !info.canControl,
+            save(state) {
+                pending = state
+                clearTimeout(timer)
+                timer = setTimeout(flush, SAVE_DELAY_MS)
+            },
+            watch(onRemote) {
+                // only a shared session has anyone else writing to it
+                const poll = setInterval(async () => {
+                    if (!wsInfo?.shared || pending || document.hidden) {
+                        return
+                    }
+                    try {
+                        const remote = await api.getWorkspaceSessionState({
+                            id: info.id,
+                        })
+                        if (remote.version > version) {
+                            version = remote.version
+                            onRemote((remote.state ?? {}) as DbSavedState)
+                        }
+                    } catch {
+                        // try again on the next tick
+                    }
+                }, POLL_MS)
+                return () => {
+                    clearInterval(poll)
+                    flush()
+                    window.removeEventListener('pagehide', flush)
+                }
+            },
+        }
+    }
 
     let adapter = $state<DbAdapter | null>(null)
     let targetLabel = $state<string | null>(null)
@@ -49,7 +142,33 @@
         return target.name
     }
 
+    async function openWorkspace(info: WorkspaceSessionInfo) {
+        targetLabel = info.targetName
+        const saved = await api.getWorkspaceSessionState({ id: info.id })
+        const state = (saved.state ?? null) as DbSavedState | null
+        const database =
+            new URLSearchParams(location.hash.split('?')[1] ?? '').get(
+                'database',
+            ) ||
+            state?.database ||
+            undefined
+        const connect = (db?: string) =>
+            createWebDbSession({ target_name: info.targetName, database: db })
+        const session = await connect(database)
+        if (cancelled) {
+            await createRemoteAdapter(session).close()
+            return
+        }
+        persistence = makePersistence(info, state, saved.version)
+        // reopen transparently when the gateway drops an idle connection
+        adapter = createRemoteAdapter(session, { reconnect: connect })
+    }
+
     async function open() {
+        if (wsInfo) {
+            await openWorkspace(wsInfo)
+            return
+        }
         let sessionId = params.sessionId
         if (!sessionId && params.targetId) {
             const targetName = await resolveTargetName(params.targetId)
@@ -89,9 +208,21 @@
         const name = adapter?.info.name
         adapter = null
         if (name) {
-            showToast(`Disconnected from ${name}. Queries were logged.`)
+            showToast(
+                wsInfo
+                    ? `Disconnected from ${name}. The session keeps your queries.`
+                    : `Disconnected from ${name}. Queries were logged.`,
+            )
         }
         backToTargets()
+    }
+
+    function onEnded() {
+        settingsOpen = false
+        void adapter?.close()
+        adapter = null
+        showToast('Session ended')
+        push('/')
     }
 
     $effect(() => {
@@ -127,7 +258,28 @@
 
 <div class="web-db">
     {#if adapter}
-        <DbConsole {adapter} {onClose} />
+        <DbConsole {adapter} {onClose} persistence={persistence ?? undefined}>
+            {#snippet headerExtra()}
+                {#if wsInfo}
+                    <button
+                        type="button"
+                        class="session-chip"
+                        title="Session settings"
+                        onclick={() => (settingsOpen = true)}
+                    >
+                        {#if wsInfo.shared}
+                            <Users size={13} />
+                        {:else if wsInfo.isOwner}
+                            <Share2 size={13} />
+                        {/if}
+                        <span>{wsInfo.name}</span>
+                        {#if !wsInfo.isOwner}
+                            <span class="by">· {wsInfo.ownerUsername}</span>
+                        {/if}
+                    </button>
+                {/if}
+            {/snippet}
+        </DbConsole>
     {:else}
         <div class="state-page">
             <div class="state-card">
@@ -163,7 +315,46 @@
     {/if}
 </div>
 
+{#if wsInfo}
+    <SessionSettings
+        session={wsInfo}
+        isOpen={settingsOpen}
+        onClose={() => (settingsOpen = false)}
+        onUpdated={info => (wsInfo = info)}
+        {onEnded}
+    />
+{/if}
+
 <style lang="scss">
+    .session-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 240px;
+        height: 30px;
+        padding: 0 10px;
+        border-radius: 99px;
+        border: 1px solid var(--wg-line-strong);
+        background: var(--wg-surface);
+        color: var(--wg-text);
+        font: 500 12.5px var(--wg-sans);
+        cursor: pointer;
+        white-space: nowrap;
+
+        span {
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .by {
+            color: var(--wg-muted);
+        }
+
+        &:hover {
+            background: var(--wg-surface2);
+        }
+    }
+
     .web-db {
         position: fixed;
         inset: 0;

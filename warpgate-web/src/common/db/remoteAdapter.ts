@@ -45,35 +45,87 @@ function consoleInfo(session: DbSessionInfo): DbConsoleInfo {
     }
 }
 
-export function createRemoteAdapter(session: DbSessionInfo): DbAdapter {
+export interface RemoteAdapterOptions {
+    /**
+     * Opens a new connection when the gateway has dropped the session (idle
+     * timeout, restart); calls are then retried once on it. Without it, a
+     * dropped session is an error.
+     */
+    reconnect?: (database: string) => Promise<DbSessionInfo>
+}
+
+export function createRemoteAdapter(
+    initial: DbSessionInfo,
+    options: RemoteAdapterOptions = {},
+): DbAdapter {
     let closed = false
+    let session = initial
     let info = consoleInfo(session)
+    let reconnecting: Promise<void> | null = null
+
+    function reconnect(open: (database: string) => Promise<DbSessionInfo>) {
+        reconnecting ??= open(session.database)
+            .then(next => {
+                session = next
+                info = consoleInfo(next)
+            })
+            .finally(() => {
+                reconnecting = null
+            })
+        return reconnecting
+    }
+
+    /** Runs `call` on the session, on a new one if the gateway dropped it */
+    async function withSession<T>(
+        call: (id: string) => Promise<T>,
+    ): Promise<T> {
+        try {
+            return await call(session.id)
+        } catch (e) {
+            if (
+                options.reconnect &&
+                !closed &&
+                e instanceof WebDbApiError &&
+                e.status === 404
+            ) {
+                await reconnect(options.reconnect)
+                return await call(session.id).catch(explain)
+            }
+            return explain(e)
+        }
+    }
 
     return {
         get info() {
             return info
         },
-        ai: {
-            sessionId: session.id,
-            engine: session.kind === 'MySql' ? 'mysql' : 'postgres',
-            serverVersion: session.server_version,
+        get ai() {
+            return {
+                sessionId: session.id,
+                engine: session.kind === 'MySql' ? 'mysql' : 'postgres',
+                serverVersion: session.server_version,
+            } as const
         },
-        listTables: () => listWebDbTables(session.id).catch(explain),
-        listDatabases: () => listWebDbDatabases(session.id).catch(explain),
+        listTables: () => withSession(listWebDbTables),
+        listDatabases: () => withSession(listWebDbDatabases),
         async switchDatabase(database) {
-            info = consoleInfo(
-                await switchWebDbDatabase(session.id, database).catch(explain),
+            const next = await withSession(id =>
+                switchWebDbDatabase(id, database),
             )
+            session = next
+            info = consoleInfo(next)
         },
-        schemaOverview: () => getWebDbSchema(session.id).catch(explain),
+        schemaOverview: () => withSession(getWebDbSchema),
         tableStructure: (name, schema) =>
-            getWebDbTableStructure(session.id, name, schema).catch(explain),
-        query: (sql, options) =>
-            runWebDbQuery(session.id, {
-                sql,
-                confirm: options?.confirm || undefined,
-                max_rows: MAX_ROWS,
-            }).catch(explain),
+            withSession(id => getWebDbTableStructure(id, name, schema)),
+        query: (sql, queryOptions) =>
+            withSession(id =>
+                runWebDbQuery(id, {
+                    sql,
+                    confirm: queryOptions?.confirm || undefined,
+                    max_rows: MAX_ROWS,
+                }),
+            ),
         async close() {
             if (closed) {
                 return

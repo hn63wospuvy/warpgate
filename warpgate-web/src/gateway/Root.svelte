@@ -7,13 +7,16 @@
     })
     const routes: Record<string, WrappedComponent> = {
         '/web-ssh/start/:targetId': wrap({
-            asyncComponent: () => import('./WebSsh.svelte'),
+            asyncComponent: () => import('./session/StartSession.svelte'),
         }),
         '/web-ssh/:sessionId': wrap({
             asyncComponent: () => import('./WebSsh.svelte'),
         }),
         '/web-db/start/:targetId': wrap({
-            asyncComponent: () => import('./WebDb.svelte'),
+            asyncComponent: () => import('./session/StartSession.svelte'),
+        }),
+        '/session/:workspaceId': wrap({
+            asyncComponent: () => import('./session/WorkspaceSession.svelte'),
         }),
         '/web-db/:sessionId': wrap({
             asyncComponent: () => import('./WebDb.svelte'),

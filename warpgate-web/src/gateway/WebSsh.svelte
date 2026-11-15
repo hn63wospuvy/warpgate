@@ -8,9 +8,11 @@
         Plus,
         Power,
         Settings,
+        Share2,
         Sparkles,
         Terminal,
         Upload,
+        Users,
         X,
     } from '@lucide/svelte'
     import {
@@ -30,18 +32,24 @@
     import Toaster from 'common/ui/Toaster.svelte'
     import { showToast } from 'common/ui/toast'
     import { type AiAvailability, getAiModels } from 'gateway/lib/ai'
-    import { SftpClient } from 'gateway/lib/sftp'
+    import { joinPath, SftpClient } from 'gateway/lib/sftp'
     import { reloadServerInfo, serverInfo } from 'gateway/lib/store'
     import { onDestroy, onMount, tick } from 'svelte'
     import { SvelteMap } from 'svelte/reactivity'
     import { push } from 'svelte-spa-router'
-    import { api, ResponseError, type WebClientSessionInfo } from './lib/api'
+    import {
+        api,
+        ResponseError,
+        type WebClientSessionInfo,
+        type WorkspaceSessionInfo,
+    } from './lib/api'
     import {
         ReconnectingWebSocket,
         type SessionLiveness,
         SocketState,
     } from './lib/ReconnectingWebSocket.svelte'
     import { closeReasonText, type SessionPhase } from './lib/webClientSession'
+    import SessionSettings from './SessionSettings.svelte'
     import SshTerminalTab, { THEME } from './WebSshTab.svelte'
     import AiPanel from './web-ssh/ai/AiPanel.svelte'
     import FilesPanel from './web-ssh/FilesPanel.svelte'
@@ -49,14 +57,40 @@
     import { TransferManager } from './web-ssh/transfers.svelte'
     import VirtualKeyboard from './web-ssh/VirtualKeyboard.svelte'
 
-    // Match both routes (start & viewer)
+    // Match both routes (start & viewer), or a workspace session
     interface Props {
         params: { sessionId?: string; targetId?: string }
+        /** The saved session shown here: its shells run in tmux when possible */
+        workspace?: WorkspaceSessionInfo
     }
-    let { params }: Props = $props()
+    let { params, workspace }: Props = $props()
+
+    interface TmuxShell {
+        name: string
+        attached: boolean
+        created: number
+        title: string
+    }
+
+    interface TmuxStatus {
+        available: boolean
+        version: string | null
+        installable: boolean
+        sessions: TmuxShell[]
+        error: string | null
+        installed: boolean
+    }
 
     type ClientMessage =
-        | { type: 'open_channel'; cols?: number; rows?: number }
+        | {
+              type: 'open_channel'
+              cols?: number
+              rows?: number
+              /** `new`, or a shell of the workspace session */
+              tmux?: string
+          }
+        | { type: 'probe_tmux' }
+        | { type: 'install_tmux' }
         | { type: 'input'; channel_id: string; data: string }
         | { type: 'resize'; channel_id: string; cols: number; rows: number }
         | { type: 'close_channel'; channel_id: string }
@@ -66,7 +100,10 @@
     type ServerMessage =
         | ({ type: 'state' } & SessionPhase)
         | { type: 'output'; channel_id: string; data: string }
-        | { type: 'channel_opened'; channel_id: string }
+        | { type: 'channel_opened'; channel_id: string; tmux_session?: string }
+        | { type: 'access'; view_only: boolean }
+        | { type: 'shells_changed' }
+        | ({ type: 'tmux_status' } & TmuxStatus)
         | { type: 'channel_closed'; channel_id: string }
         | { type: 'eof'; channel_id: string }
         | { type: 'exit_status'; channel_id: string; code: number }
@@ -86,6 +123,8 @@
         /** Working directory reported by the shell via OSC 7 */
         cwd: string | null
         closed: boolean
+        /** The tmux session the shell runs in */
+        tmux: string | null
     }
 
     let channels = new SvelteMap<string, ChannelState>()
@@ -105,6 +144,181 @@
     let sessionId = $state(params.sessionId)
 
     let sessionInfo = $state<WebClientSessionInfo | null>(null)
+
+    // --- Workspace session ---------------------------------------------------
+    // svelte-ignore state_referenced_locally
+    let wsInfo = $state<WorkspaceSessionInfo | null>(workspace ?? null)
+    // svelte-ignore state_referenced_locally
+    let viewOnly = $state(workspace ? !workspace.canControl : false)
+    let settingsOpen = $state(false)
+    /** The session dialog was opened by the End button */
+    let endRequested = $state(false)
+    let tmuxStatus = $state<TmuxStatus | null>(null)
+    let firstProbe = true
+    let installPrompt = $state(false)
+    let installing = $state(false)
+    const tmuxAvailable = $derived(!!tmuxStatus?.available)
+
+    const DECLINED_KEY = 'warpgateWebSshTmuxDeclined'
+    function installDeclined(targetId: string): boolean {
+        try {
+            const list = JSON.parse(localStorage.getItem(DECLINED_KEY) ?? '[]')
+            return Array.isArray(list) && list.includes(targetId)
+        } catch {
+            return false
+        }
+    }
+    function declineInstall(targetId: string) {
+        try {
+            const list = JSON.parse(localStorage.getItem(DECLINED_KEY) ?? '[]')
+            const next = Array.isArray(list) ? list : []
+            next.push(targetId)
+            localStorage.setItem(DECLINED_KEY, JSON.stringify(next.slice(-200)))
+        } catch {
+            // private mode
+        }
+    }
+
+    /** Find the workspace's shells (opened by others too) and show them */
+    function probeShells() {
+        send({ type: 'probe_tmux' })
+    }
+
+    function openShell(tmux?: string) {
+        const size = activeChannelId ? tabs[activeChannelId]?.getSize() : null
+        send({
+            type: 'open_channel',
+            cols: size?.cols ?? 80,
+            rows: size?.rows ?? 24,
+            tmux,
+        })
+    }
+
+    function onTmuxStatus(st: TmuxStatus) {
+        tmuxStatus = st
+        const first = firstProbe
+        firstProbe = false
+        if (st.installed) {
+            installing = false
+            installPrompt = false
+            if (st.error) {
+                notice = `Couldn't install tmux: ${st.error}`
+            } else if (st.available) {
+                showToast(`Installed ${st.version ?? 'tmux'}`)
+            }
+        }
+        if (st.available) {
+            const open = new Set(
+                [...channels.values()].map(c => c.tmux).filter(Boolean),
+            )
+            for (const shell of st.sessions) {
+                if (!open.has(shell.name)) {
+                    openShell(shell.name)
+                }
+            }
+            if (!st.sessions.length && !channelOrder.length && !viewOnly) {
+                openShell('new')
+            }
+            return
+        }
+        if (viewOnly) {
+            if (!channelOrder.length) {
+                notice = 'No shells are running in this session.'
+            }
+            return
+        }
+        if ((first || st.installed) && !channelOrder.length) {
+            const targetId = wsInfo?.targetId
+            if (
+                st.installable &&
+                !st.installed &&
+                wsInfo?.persistent &&
+                targetId &&
+                !installDeclined(targetId)
+            ) {
+                installPrompt = true
+                return
+            }
+            openShell()
+            if (wsInfo?.persistent) {
+                notice = st.error
+                    ? `Background shells aren't available (${st.error}). Shells end if Warpgate restarts.`
+                    : 'This host has no tmux, so shells end if Warpgate restarts (they survive closing the page).'
+            }
+        }
+    }
+
+    function installTmux() {
+        installing = true
+        send({ type: 'install_tmux' })
+    }
+
+    function skipInstall() {
+        installPrompt = false
+        if (wsInfo) {
+            declineInstall(wsInfo.targetId)
+        }
+        openShell()
+    }
+
+    /** The session (or this user's access to it) is gone: show the target list */
+    function onWorkspaceEnded() {
+        settingsOpen = false
+        transfers?.cancelAll()
+        ws?.close()
+        showToast('Session ended')
+        push('/')
+    }
+
+    // --- Pasting images ------------------------------------------------------
+    const PASTE_DIR = '.cache/warpgate-paste'
+
+    function quotePath(path: string): string {
+        return /^[A-Za-z0-9_./+@:-]+$/.test(path)
+            ? path
+            : `'${path.replace(/'/g, "'\\''")}'`
+    }
+
+    async function pasteImage(channelId: string, image: File) {
+        if (!sftp || sftpUnavailable) {
+            showToast(
+                "Can't paste images: file transfer (SFTP) isn't available on this host",
+            )
+            return
+        }
+        const ext = (image.type.split('/')[1] ?? 'png').replace(
+            /[^a-z0-9]/gi,
+            '',
+        )
+        const stamp = new Date()
+            .toISOString()
+            .replace(/[-:]/g, '')
+            .replace('T', '-')
+            .slice(0, 15)
+        const rand = Math.random().toString(16).slice(2, 6)
+        showToast('Uploading image…')
+        try {
+            const home = filesHome ?? (await sftp.list('')).path
+            const dir = joinPath(home, PASTE_DIR)
+            if (!(await sftp.stat(dir).catch(() => null))) {
+                let parent = home
+                for (const part of PASTE_DIR.split('/')) {
+                    parent = joinPath(parent, part)
+                    await sftp.mkdir(parent).catch(() => {
+                        // already there
+                    })
+                }
+            }
+            const path = joinPath(dir, `paste-${stamp}-${rand}.${ext || 'png'}`)
+            await sftp.upload(path, image).done
+            tabs[channelId]?.paste(quotePath(path))
+            tabs[channelId]?.focus()
+        } catch (e) {
+            showToast(
+                `Couldn't upload the image: ${e instanceof Error ? e.message : e}`,
+            )
+        }
+    }
 
     const FONT_SIZE_MIN = 8
     const FONT_SIZE_MAX = 32
@@ -379,12 +593,40 @@
                 return 'auth'
             }
             if (e instanceof ResponseError && e.response.status === 404) {
+                if (wsInfo && (await workspaceStillOpen())) {
+                    // Warpgate restarted or the connection to the target ended:
+                    // start a new connection to the saved session
+                    reconnectWorkspace()
+                    return 'alive'
+                }
                 sessionNotFound = true
                 return 'gone'
             }
             // Offline or a server hiccup: keep trying
             return 'alive'
         }
+    }
+
+    async function workspaceStillOpen(): Promise<boolean> {
+        if (!wsInfo) {
+            return false
+        }
+        try {
+            wsInfo = await api.getWorkspaceSession({ id: wsInfo.id })
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    let reconnecting = false
+    function reconnectWorkspace() {
+        if (reconnecting) {
+            return
+        }
+        reconnecting = true
+        // the page state belongs to the old connection; tmux replays the shells
+        location.reload()
     }
 
     /** The screen may have rotated or resized while the socket was down */
@@ -431,12 +673,7 @@
     }
 
     function requestNewChannel() {
-        const size = activeChannelId ? tabs[activeChannelId]?.getSize() : null
-        send({
-            type: 'open_channel',
-            cols: size?.cols ?? 80,
-            rows: size?.rows ?? 24,
-        })
+        openShell(wsInfo && tmuxAvailable ? 'new' : undefined)
     }
 
     function onMessage(msg: ServerMessage) {
@@ -452,12 +689,13 @@
                     everConnected = true
                     connectedAt ??= Date.now()
                 }
-                if (
-                    msg.phase === 'connected' &&
-                    !wasConnected &&
-                    channelOrder.length === 0
-                ) {
-                    requestNewChannel()
+                if (msg.phase === 'connected' && !wasConnected) {
+                    if (wsInfo) {
+                        // shells of the workspace session, possibly opened elsewhere
+                        probeShells()
+                    } else if (channelOrder.length === 0) {
+                        requestNewChannel()
+                    }
                 }
                 if (msg.phase === 'closed') {
                     ws.close()
@@ -465,8 +703,19 @@
                 break
             }
             case 'channel_opened':
-                openChannel(msg.channel_id)
+                openChannel(msg.channel_id, msg.tmux_session ?? null)
                 break
+            case 'access':
+                viewOnly = msg.view_only
+                break
+            case 'shells_changed':
+                probeShells()
+                break
+            case 'tmux_status': {
+                const { type: _, ...status } = msg
+                onTmuxStatus(status)
+                break
+            }
             case 'output':
                 tabs[msg.channel_id]?.write(
                     Uint8Array.from(atob(msg.data), c => c.charCodeAt(0)),
@@ -501,10 +750,13 @@
         }
     }
 
-    function openChannel(id: string) {
+    function openChannel(id: string, tmux: string | null = null) {
         // Replayed on every reattach; a page that already has the tab keeps it
         if (channels.has(id)) {
             return
+        }
+        if (notice === 'No shells are running in this session.') {
+            notice = null
         }
         channels.set(id, {
             id,
@@ -512,6 +764,7 @@
             terminalTitle: undefined,
             cwd: null,
             closed: false,
+            tmux,
         })
         channelOrder = [...channelOrder, id]
         activeChannelId = id
@@ -565,6 +818,12 @@
     }
 
     async function disconnect() {
+        if (wsInfo?.isOwner) {
+            // ending the session is a decision: ask in the session dialog
+            settingsOpen = true
+            endRequested = true
+            return
+        }
         transfers?.cancelAll()
         ws?.close()
         if (sessionId) {
@@ -585,6 +844,17 @@
     }
 
     async function startSession(targetId: string): Promise<void> {
+        if (wsInfo) {
+            // reattaches to this user's live session for it, if there is one
+            const { sessionId: id } = await api.createWebSshSession({
+                createWebSshSessionBody: {
+                    targetId: wsInfo.targetId,
+                    workspaceSessionId: wsInfo.id,
+                },
+            })
+            sessionId = id
+            return
+        }
         const { sessionId: id } = await api.createWebSshSession({
             createWebSshSessionBody: { targetId },
         })
@@ -597,10 +867,12 @@
         reloadServerInfo()
 
         try {
-            if (!sessionId && params.targetId) {
+            if (!sessionId && (params.targetId || wsInfo)) {
                 opening = true
                 try {
-                    await startSession(params.targetId)
+                    await startSession(
+                        params.targetId ?? wsInfo?.targetId ?? '',
+                    )
                 } finally {
                     opening = false
                 }
@@ -660,7 +932,31 @@
         </button>
         <div class="target">
             <div class="target-name">
-                {sessionInfo?.targetName ?? (opening ? 'Starting…' : 'SSH')}
+                {sessionInfo?.targetName ??
+                    wsInfo?.targetName ??
+                    (opening ? 'Starting…' : 'SSH')}
+                {#if wsInfo}
+                    <button
+                        type="button"
+                        class="session-name"
+                        title="Session settings"
+                        onclick={() => {
+                            endRequested = false
+                            settingsOpen = true
+                        }}
+                    >
+                        {wsInfo.name}
+                        {#if wsInfo.shared}
+                            <Users size={12} />
+                        {/if}
+                    </button>
+                    {#if !wsInfo.isOwner}
+                        <span class="shared-by"
+                            >{wsInfo.ownerUsername}
+                            · {viewOnly ? 'view only' : 'shared'}</span
+                        >
+                    {/if}
+                {/if}
             </div>
             {#if connected}
                 <div
@@ -673,6 +969,23 @@
                 <div class="status" class:warn={closed}>{statusText}</div>
             {/if}
         </div>
+
+        {#if wsInfo?.isOwner && layout !== 'tab'}
+            <button
+                type="button"
+                class="bar-btn"
+                class:active={wsInfo.shared}
+                title={wsInfo.shared
+                    ? 'Shared with everyone who can access this target'
+                    : 'Share this session'}
+                onclick={() => {
+                    endRequested = false
+                    settingsOpen = true
+                }}
+            >
+                <Share2 size={15} />{wsInfo.shared ? 'Shared' : 'Share'}
+            </button>
+        {/if}
 
         {#if filesAvailable && layout !== 'tab'}
             <button
@@ -780,8 +1093,24 @@
         <ThemeToggle dark />
 
         {#if !closed}
-            <button type="button" class="disconnect" onclick={disconnect}>
-                <Power size={14} /><span class="label">Disconnect</span>
+            <button
+                type="button"
+                class="disconnect"
+                onclick={disconnect}
+                title={wsInfo?.isOwner
+                    ? 'End this session (its shells exit)'
+                    : wsInfo
+                      ? 'Leave this session (it keeps running)'
+                      : 'Disconnect'}
+            >
+                <Power size={14} />
+                <span class="label"
+                    >{wsInfo?.isOwner
+                        ? 'End'
+                        : wsInfo
+                          ? 'Leave'
+                          : 'Disconnect'}</span
+                >
             </button>
         {/if}
     </header>
@@ -828,7 +1157,15 @@
     {#if banner}
         <div class="banner" class:closed role="status">
             <span>{banner}</span>
-            {#if sessionNotFound && everConnected}
+            {#if wsInfo && closed}
+                <button
+                    type="button"
+                    class="banner-btn"
+                    onclick={() => location.reload()}
+                >
+                    Reconnect
+                </button>
+            {:else if sessionNotFound && everConnected}
                 <button
                     type="button"
                     class="banner-btn"
@@ -864,6 +1201,24 @@
                     onclick={() => (notice = null)}
                 >
                     <X size={14} />
+                </button>
+            {/if}
+        </div>
+    {/if}
+
+    {#if installPrompt && !closed}
+        <div class="banner install" role="status">
+            <span>
+                {installing
+                    ? 'Installing tmux on the host…'
+                    : `${wsInfo?.targetName ?? 'This host'} has no tmux. Install a private copy in ~/.local/share/warpgate (no root needed) so shells keep running when Warpgate restarts?`}
+            </span>
+            {#if !installing}
+                <button type="button" class="banner-btn" onclick={installTmux}>
+                    Install
+                </button>
+                <button type="button" class="banner-btn" onclick={skipInstall}>
+                    Not now
                 </button>
             {/if}
         </div>
@@ -911,18 +1266,23 @@
                                     <Terminal size={13} />
                                     <span>{ch.terminalTitle ?? ch.label}</span>
                                 </button>
-                                <button
-                                    type="button"
-                                    class="channel-close"
-                                    aria-label="Close {ch.label}"
-                                    onclick={() => closeTab(id)}
-                                >
-                                    <X size={12} />
-                                </button>
+                                {#if !viewOnly}
+                                    <button
+                                        type="button"
+                                        class="channel-close"
+                                        aria-label="Close {ch.label}"
+                                        title={ch.tmux && wsInfo?.shared
+                                            ? 'Close this shell (for everyone)'
+                                            : 'Close this shell'}
+                                        onclick={() => closeTab(id)}
+                                    >
+                                        <X size={12} />
+                                    </button>
+                                {/if}
                             </div>
                         {/if}
                     {/each}
-                    {#if connected}
+                    {#if connected && !viewOnly}
                         <button
                             type="button"
                             class="channel-add"
@@ -943,8 +1303,9 @@
                             bind:this={tabs[id]}
                             active={id === activeChannelId}
                             {fontSize}
-                            readOnly={!connected}
+                            readOnly={!connected || viewOnly}
                             nativeKeyboard={!virtualKeyboard}
+                            onPasteImage={image => pasteImage(id, image)}
                             onInput={data =>
                                 send({
                                     type: 'input',
@@ -1080,6 +1441,17 @@
     </Modal>
 {/if}
 
+{#if wsInfo}
+    <SessionSettings
+        session={wsInfo}
+        isOpen={settingsOpen}
+        confirmEndInitially={endRequested}
+        onClose={() => (settingsOpen = false)}
+        onUpdated={info => (wsInfo = info)}
+        onEnded={onWorkspaceEnded}
+    />
+{/if}
+
 {#if pendingHostKey}
     <Modal isOpen={true} backdrop="static" keyboard={false}>
         <ModalBody>
@@ -1178,10 +1550,42 @@
     }
 
     .target-name {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
         font: 600 14px var(--wg-mono);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+    }
+
+    .session-name {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-width: 0;
+        max-width: 220px;
+        padding: 1px 8px;
+        border-radius: 99px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        background: transparent;
+        color: #b9bec5;
+        font: 500 12px var(--wg-sans);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        cursor: pointer;
+
+        &:hover {
+            color: #e8eaed;
+            border-color: rgba(255, 255, 255, 0.3);
+        }
+    }
+
+    .shared-by {
+        font: 400 11px var(--wg-sans);
+        color: #8b9098;
     }
 
     .rec,
@@ -1347,6 +1751,11 @@
         &.subtle {
             background: #1c1f23;
             color: #9a9fa6;
+        }
+
+        &.install {
+            background: oklch(0.28 0.05 250);
+            color: oklch(0.9 0.05 250);
         }
     }
 

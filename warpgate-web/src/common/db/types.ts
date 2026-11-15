@@ -134,3 +134,22 @@ export function errorResult(message: string, elapsedMs = 0): DbQueryResult {
         message,
     }
 }
+
+/** What a saved console session keeps: where the user was and what they typed */
+export interface DbSavedState {
+    sql?: string
+    database?: string
+    table?: { name: string; schema?: string | null } | null
+    tab?: 'tables' | 'query'
+    mode?: 'sql' | 'ai'
+}
+
+/** Saves the console's state to a (possibly shared) workspace session */
+export interface DbConsolePersistence {
+    readonly initial: DbSavedState | null
+    /** Shared read-only: the saved queries are shown, but can't be changed or run */
+    readonly readOnly: boolean
+    save(state: DbSavedState): void
+    /** Calls back with state saved by someone else; returns a function that stops it */
+    watch(onRemote: (state: DbSavedState) => void): () => void
+}

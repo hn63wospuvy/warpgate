@@ -23,7 +23,7 @@
     import Toaster from 'common/ui/Toaster.svelte'
     import { showToast } from 'common/ui/toast'
     import { type AiAvailability, getAiModels } from 'gateway/lib/ai'
-    import { onMount } from 'svelte'
+    import { onMount, type Snippet } from 'svelte'
     import AiQueryPanel from './AiQueryPanel.svelte'
     import CellDialog from './CellDialog.svelte'
     import {
@@ -38,7 +38,9 @@
     import {
         type DbAdapter,
         type DbAiView,
+        type DbConsolePersistence,
         type DbQueryResult,
+        type DbSavedState,
         type DbSchemaColumn,
         type DbTable,
         type DbTableStructure,
@@ -49,9 +51,15 @@
         adapter: DbAdapter
         /** Called once the adapter has been closed */
         onClose: () => void
+        /** Keeps the queries in a saved (possibly shared) session */
+        persistence?: DbConsolePersistence
+        /** Extra header controls (the session's name and sharing) */
+        headerExtra?: Snippet
     }
 
-    const { adapter, onClose }: Props = $props()
+    const { adapter, onClose, persistence, headerExtra }: Props = $props()
+    // svelte-ignore state_referenced_locally
+    const readOnly = persistence?.readOnly ?? false
     // svelte-ignore state_referenced_locally
     let info = $state(adapter.info)
     // svelte-ignore state_referenced_locally
@@ -84,7 +92,12 @@
     let filter = $state('')
     let selected = $state<DbTable | null>(null)
 
-    let sql = $state(loadHistory(historyKey)[0] ?? '')
+    // svelte-ignore state_referenced_locally
+    let sql = $state(
+        persistence
+            ? (persistence.initial?.sql ?? '')
+            : (loadHistory(historyKey)[0] ?? ''),
+    )
     let running = $state(false)
     let result = $state<DbQueryResult | null>(null)
     let resultName = $state('query')
@@ -243,7 +256,7 @@
 
     async function run(confirm = false) {
         const text = (confirm && confirmSql ? confirmSql : sql).trim()
-        if (!text || running) {
+        if (!text || running || readOnly) {
             return
         }
         if (runListener && runListener.sql !== text) {
@@ -545,8 +558,83 @@
         }
     }
 
+    // --- Saved session --------------------------------------------------------
+    let restored = false
+    let lastSaved = ''
+    let lastTyped = 0
+
+    function savedState(): DbSavedState {
+        return {
+            sql,
+            database: info.database,
+            table: selected
+                ? { name: selected.name, schema: selected.schema }
+                : null,
+            tab,
+            mode,
+        }
+    }
+
+    function applySaved(state: DbSavedState, remote: boolean) {
+        if (state.sql !== undefined && state.sql !== sql) {
+            // don't pull the text from under someone who is typing
+            if (!remote || Date.now() - lastTyped > 4000) {
+                sql = state.sql
+            }
+        }
+        if (!remote) {
+            tab = state.tab ?? tab
+            mode = state.mode ?? mode
+        }
+        if (state.table && tables) {
+            const match = tables.find(
+                t =>
+                    t.name === state.table?.name &&
+                    (t.schema ?? null) === (state.table?.schema ?? null),
+            )
+            if (match && match !== selected) {
+                selected = match
+                structure = null
+                void loadStructure(match)
+            }
+        }
+        if (
+            remote &&
+            state.database &&
+            state.database !== info.database &&
+            adapter.switchDatabase
+        ) {
+            void switchDatabase(state.database)
+        }
+        lastSaved = JSON.stringify(savedState())
+    }
+
+    $effect(() => {
+        const state = savedState()
+        const text = JSON.stringify(state)
+        if (!persistence || readOnly || !restored || text === lastSaved) {
+            return
+        }
+        lastSaved = text
+        persistence.save(state)
+    })
+
+    onMount(() => {
+        if (!persistence) {
+            return
+        }
+        return persistence.watch(state => applySaved(state, true))
+    })
+
     onMount(() => {
         void loadTables().then(() => {
+            if (persistence) {
+                if (persistence.initial) {
+                    applySaved(persistence.initial, false)
+                }
+                restored = true
+                return
+            }
             // A local file is cheap to query: show its first table right away
             const first = tables?.find(t => t.kind === 'table')
             if (local && first && !sql) {
@@ -583,6 +671,18 @@
             <div class="head-name">{info.name}</div>
             <div class="head-sub">{info.subtitle}</div>
         </div>
+        {#if headerExtra}
+            {@render headerExtra()}
+        {/if}
+        {#if readOnly}
+            <span
+                class="pill muted"
+                title="This session is shared with you read-only: you see its queries but can't change or run them"
+            >
+                <Eye size={12} />
+                <span class="pill-label">View only</span>
+            </span>
+        {/if}
         {#if info.production}
             <span
                 class="pill warn"
@@ -818,7 +918,7 @@
                             type="button"
                             class="run-btn"
                             onclick={() => run()}
-                            disabled={running || !sql.trim()}
+                            disabled={running || !sql.trim() || readOnly}
                         >
                             {#if running}
                                 <LoaderCircle size={13} class="spin" />
@@ -847,7 +947,11 @@
                     class:hidden={mode !== 'sql'}
                     bind:this={editor}
                     bind:value={sql}
-                    oninput={() => cancelConfirm()}
+                    readonly={readOnly}
+                    oninput={() => {
+                        lastTyped = Date.now()
+                        cancelConfirm()
+                    }}
                     onkeydown={onEditorKey}
                     spellcheck={false}
                     autocomplete="off"
