@@ -11,7 +11,8 @@
         X,
     } from '@lucide/svelte'
     import type { AiAvailability, AiModelInfo } from 'gateway/lib/ai'
-    import { tick } from 'svelte'
+    import { tick, untrack } from 'svelte'
+    import { SvelteMap } from 'svelte/reactivity'
     import {
         AiAgent,
         type AssistantEntry,
@@ -24,8 +25,16 @@
         availability: AiAvailability
         sessionId: string
         targetName: string | null
-        /** The shell commands run in (the active tab) */
-        getTerminal: () => { access: TerminalAccess; cwd: string | null } | null
+        /** The shell tab on screen; each tab has its own conversation */
+        shellId: string | null
+        /** Name of that tab, e.g. "Shell 2" */
+        shellLabel: string | null
+        /** Open shell tabs (conversations of closed tabs are dropped) */
+        shellIds: string[]
+        /** A tab's shell, where its conversation runs commands */
+        getTerminal: (
+            shellId: string,
+        ) => { access: TerminalAccess; cwd: string | null } | null
         /** Shell connected and writable */
         connected: boolean
         /** Panel is on screen (focus the input when it appears) */
@@ -38,6 +47,9 @@
         availability,
         sessionId,
         targetName,
+        shellId,
+        shellLabel,
+        shellIds,
         getTerminal,
         connected,
         visible,
@@ -98,22 +110,53 @@
         return groups
     })
 
-    // --- agent ------------------------------------------------------------
-    const agent = new AiAgent({
-        sessionId: () => sessionId,
-        model: () => model,
-        auto: () => auto,
-        sendOutput: () => availability.send_terminal_output,
-        targetName: () => targetName,
-        terminal: () => getTerminal(),
+    // --- agents: one conversation per shell tab ------------------------------
+    // A conversation always runs its commands in the tab it was started in,
+    // even while another tab is on screen.
+    function makeAgent(id: string | null) {
+        return new AiAgent({
+            sessionId: () => sessionId,
+            model: () => model,
+            auto: () => auto,
+            sendOutput: () => availability.send_terminal_output,
+            targetName: () => targetName,
+            terminal: () => (id ? getTerminal(id) : null),
+        })
+    }
+
+    const agents = new SvelteMap<string, AiAgent>()
+    // Shown while no tab is open; it has no shell to run anything in
+    const noShell = makeAgent(null)
+
+    $effect.pre(() => {
+        const id = shellId
+        untrack(() => {
+            if (id && !agents.has(id)) {
+                agents.set(id, makeAgent(id))
+            }
+        })
     })
+
+    $effect(() => {
+        const open = new Set(shellIds)
+        untrack(() => {
+            for (const [id, a] of agents) {
+                if (!open.has(id)) {
+                    a.stop()
+                    agents.delete(id)
+                }
+            }
+        })
+    })
+
+    const agent = $derived((shellId && agents.get(shellId)) || noShell)
 
     let input = $state('')
     let inputEl: HTMLTextAreaElement | undefined = $state()
     let scroller: HTMLDivElement | undefined = $state()
 
     const canSend = $derived(
-        !!model && connected && !agent.busy && !!input.trim(),
+        !!model && connected && !!shellId && !agent.busy && !!input.trim(),
     )
 
     function send() {
@@ -167,6 +210,12 @@
     }
 
     $effect(() => {
+        // another tab's conversation: start at its newest message
+        void agent
+        stickToBottom = true
+    })
+
+    $effect(() => {
         // track everything that changes the conversation's height
         JSON.stringify(agent.entries)
         void agent.phase
@@ -218,13 +267,22 @@
     )
 
     export function stop() {
-        agent.stop()
+        for (const a of agents.values()) {
+            a.stop()
+        }
     }
 </script>
 
 <section class="ai" aria-label="AI assistant">
     <div class="head">
-        <div class="title"><Sparkles size={16} />AI assistant</div>
+        <div class="title">
+            <Sparkles size={16} />AI assistant
+            {#if shellLabel}
+                <span class="shell" title="Commands run in this tab"
+                    >· {shellLabel}</span
+                >
+            {/if}
+        </div>
         <button
             type="button"
             class="icon-btn"
@@ -517,8 +575,20 @@
             gap: 8px;
             font: 600 15px var(--wg-sans);
 
+            min-width: 0;
+            white-space: nowrap;
+
             :global(svg) {
+                flex: none;
                 color: var(--wg-accent);
+            }
+
+            .shell {
+                min-width: 0;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                font-weight: 500;
+                color: var(--wg-muted);
             }
         }
     }

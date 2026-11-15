@@ -516,10 +516,9 @@
     }
 
     /** The active shell tab, for the AI assistant to run commands in */
-    function activeTerminal() {
-        const id = activeChannelId
-        const ch = id ? channels.get(id) : undefined
-        const tab = id ? tabs[id] : undefined
+    function terminalOf(id: string) {
+        const ch = channels.get(id)
+        const tab = tabs[id]
         if (!ch || ch.closed || !tab) {
             return null
         }
@@ -1404,7 +1403,14 @@
                     availability={aiInfo}
                     {sessionId}
                     targetName={sessionInfo?.targetName ?? null}
-                    getTerminal={activeTerminal}
+                    shellId={activeChannelId}
+                    shellLabel={activeChannelId
+                        ? (channels.get(activeChannelId)?.terminalTitle ??
+                          channels.get(activeChannelId)?.label ??
+                          null)
+                        : null}
+                    shellIds={channelOrder}
+                    getTerminal={terminalOf}
                     {connected}
                     visible={aiVisible}
                     closable={layout === 'drawer'}
