@@ -1334,6 +1334,7 @@
             {#if virtualKeyboard && keyboardVisible && !closed}
                 <VirtualKeyboard
                     disabled={!connected}
+                    target={activeChannelId}
                     onSend={data => {
                         if (activeChannelId) {
                             tabs[activeChannelId]?.sendInput(data)

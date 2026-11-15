@@ -9,6 +9,7 @@
         ClipboardPaste,
         CornerDownLeft,
         Delete,
+        Languages,
     } from '@lucide/svelte'
     import { onDestroy } from 'svelte'
     import {
@@ -18,6 +19,7 @@
         type Modifiers,
         type SpecialKey,
     } from './keys'
+    import { isComposeKey, VietComposer, type VietMethod } from './vietnamese'
 
     interface Props {
         /** Sends already-encoded bytes to the active shell */
@@ -28,6 +30,8 @@
         /** DECCKM state of the active terminal */
         applicationCursor: () => boolean
         disabled?: boolean
+        /** Changes when input goes to another shell (resets the word being typed) */
+        target?: unknown
     }
 
     const {
@@ -36,6 +40,7 @@
         onHide,
         applicationCursor,
         disabled = false,
+        target,
     }: Props = $props()
 
     type Mod = keyof Modifiers
@@ -200,11 +205,77 @@
             : key.label
     }
 
+    // --- Vietnamese input (Telex / VNI) --------------------------------------
+    type VietMode = 'off' | VietMethod
+    const VIET_MODES: VietMode[] = ['off', 'telex', 'vni']
+    const VIET_LABELS: Record<VietMode, string> = {
+        off: 'EN',
+        telex: 'VI · Telex',
+        vni: 'VI · VNI',
+    }
+    function loadVietMode(): VietMode {
+        try {
+            const saved = localStorage.warpgateWebSSHVietnamese
+            return VIET_MODES.includes(saved) ? saved : 'off'
+        } catch {
+            return 'off'
+        }
+    }
+    let vietMode: VietMode = $state(loadVietMode())
+    const composer = new VietComposer(
+        encodeKey(
+            { special: 'Backspace' },
+            { ctrl: false, alt: false, shift: false },
+        ),
+    )
+
+    function cycleVietMode() {
+        vietMode =
+            VIET_MODES[(VIET_MODES.indexOf(vietMode) + 1) % VIET_MODES.length]!
+        composer.reset()
+        try {
+            localStorage.warpgateWebSSHVietnamese = vietMode
+        } catch {
+            // Storage unavailable; the choice lasts for this page only
+        }
+    }
+
+    $effect(() => {
+        // A different shell, or a reconnect: the word on screen isn't ours
+        void target
+        void disabled
+        composer.reset()
+    })
+
+    function encode(press: KeyPress): string {
+        if (
+            vietMode !== 'off' &&
+            'char' in press &&
+            !active.ctrl &&
+            !active.alt &&
+            isComposeKey(press.char, vietMode)
+        ) {
+            const c = active.shift ? press.char.toUpperCase() : press.char
+            return composer.type(c, vietMode)
+        }
+        if (
+            'special' in press &&
+            press.special === 'Backspace' &&
+            !active.ctrl &&
+            !active.alt
+        ) {
+            composer.backspaced()
+        } else {
+            composer.reset()
+        }
+        return encodeKey(press, active, applicationCursor())
+    }
+
     function fire(key: Key) {
         if (!key.press || disabled) {
             return
         }
-        const data = encodeKey(key.press, active, applicationCursor())
+        const data = encode(key.press)
         if (!data) {
             return
         }
@@ -285,6 +356,7 @@
         try {
             const text = await navigator.clipboard.readText()
             if (text) {
+                composer.reset()
                 onPaste(text)
             }
         } catch {
@@ -311,6 +383,18 @@
                 Ctrl/Alt/Shift: tap = next key · 2× = lock
             {/if}
         </span>
+        <button
+            type="button"
+            class="bar-btn"
+            class:on={vietMode !== 'off'}
+            tabindex="-1"
+            title="Vietnamese typing: English → Telex → VNI"
+            aria-label="Vietnamese typing: {VIET_LABELS[vietMode]}"
+            onpointerdown={e => e.preventDefault()}
+            onclick={cycleVietMode}
+        >
+            <Languages size={14} />{VIET_LABELS[vietMode]}
+        </button>
         <button
             type="button"
             class="bar-btn"
@@ -413,6 +497,11 @@
         font: 500 12px var(--wg-sans);
         cursor: pointer;
         touch-action: manipulation;
+
+        &.on {
+            background: var(--wg-term-accent);
+            color: #06201b;
+        }
     }
 
     .vkbd-row {
