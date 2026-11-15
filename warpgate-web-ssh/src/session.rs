@@ -126,6 +126,8 @@ pub struct WebSshSession {
     tmux_lock: Mutex<()>,
     /// The workspace session this session shows; its shells run in tmux when possible
     workspace: Option<WorkspaceBinding>,
+    /// The target, for re-checking the user's access to it
+    target_id: OnceLock<Uuid>,
 }
 
 impl WebSshSession {
@@ -169,7 +171,16 @@ impl WebSshSession {
             tmux_channels: std::sync::Mutex::new(HashMap::new()),
             tmux_lock: Mutex::new(()),
             workspace,
+            target_id: OnceLock::new(),
         }
+    }
+
+    pub fn set_target_id(&self, id: Uuid) {
+        let _ = self.target_id.set(id);
+    }
+
+    pub fn target_id(&self) -> Option<Uuid> {
+        self.target_id.get().copied()
     }
 
     pub const fn workspace(&self) -> Option<&WorkspaceBinding> {

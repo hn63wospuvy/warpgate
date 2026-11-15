@@ -13,6 +13,7 @@ use warpgate_web_ssh::WebSshClientManager;
 use warpgate_web_ssh::workspace::WorkspaceBinding;
 
 use crate::api::auth_scheme::AuthedSession;
+use crate::api::common::{WebClientTargetAccess, authorize_web_client_target};
 use crate::api::web_clients::{
     CreateWebClientSessionResponse, DeleteWebClientSessionResponse, GetWebClientSessionResponse,
     WebClientSessionCreated, create_web_client_session, delete_web_client_session,
@@ -54,6 +55,20 @@ impl Api {
                 return Ok(CreateWebClientSessionResponse::NotFound);
             }
             touch(&ctx.services().db, &visible.model).await;
+            // Reattaching gets the same checks as connecting: a recent web login, web
+            // clients enabled, and the user's authorization for the target
+            match authorize_web_client_target(&ctx, session, body.target_id).await? {
+                WebClientTargetAccess::Authorized(_) => {}
+                WebClientTargetAccess::ReauthRequired => {
+                    return Ok(CreateWebClientSessionResponse::ReauthRequired);
+                }
+                WebClientTargetAccess::Forbidden => {
+                    return Ok(CreateWebClientSessionResponse::Forbidden);
+                }
+                WebClientTargetAccess::NotFound => {
+                    return Ok(CreateWebClientSessionResponse::NotFound);
+                }
+            }
             if let Some(user) = ctx.auth.as_full_user()
                 && let Some(live) = manager
                     .user_workspace_session(user.user_id(), workspace_id)

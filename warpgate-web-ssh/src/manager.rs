@@ -1,16 +1,18 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use russh::keys::PublicKeyBase64;
+use sea_orm::EntityTrait;
 use tokio::sync::mpsc::Receiver;
 use tokio_util::sync::CancellationToken;
-use tracing::{Instrument, debug, error, info_span, warn};
+use tracing::{Instrument, debug, error, info, info_span, warn};
 use uuid::Uuid;
 use warpgate_common::{TargetSSHOptions, UserFacingReason, UserSessionId, WarpgateError};
-use warpgate_core::{Services, TargetAuthorization};
-use warpgate_db_entities::Parameters;
+use warpgate_core::{ConfigProvider, Services, TargetAuthorization};
 use warpgate_db_entities::Parameters::SshHostKeyVerificationMode;
 use warpgate_db_entities::Target::TargetKind;
+use warpgate_db_entities::{Parameters, User};
 use warpgate_protocol_ssh::{
     RCEvent, RCState, RemoteClient, RemoteClientHandles, SshClientError, resolve_approved_ssh_chain,
 };
@@ -53,6 +55,7 @@ impl WebSshClientManager {
         let username = authorization.user_info().username.clone();
         let target_name = authorization.target().name.clone();
         let target_kind = TargetKind::from(&authorization.target().options);
+        let target_id = authorization.target().id;
 
         let cancel = CancellationToken::new();
         let server_handle = register_provisional_web_client_session(
@@ -82,6 +85,7 @@ impl WebSshClientManager {
             services.recordings.clone(),
             workspace,
         ));
+        session.set_target_id(target_id);
         session.forward_cancellation(abort_tx);
         session.set_persistent(persistent);
 
@@ -94,6 +98,11 @@ impl WebSshClientManager {
         }
         // Reaped unless a client attaches; attaching cancels the timer.
         session.start_disconnect_timer(self.0.clone()).await;
+
+        tokio::spawn(
+            revalidate_access(session.clone(), self.0.clone(), services.clone())
+                .instrument(info_span!("WebSSH", session=%session_id)),
+        );
 
         tokio::spawn(
             run_session(
@@ -195,6 +204,52 @@ impl WebSshClientManager {
                 workspace.set_view_only(view_only);
                 session.push(ServerMessage::Access { view_only }).await;
             }
+        }
+    }
+}
+
+/// How often a live session re-checks that its user may still use the target. A
+/// background session can live for weeks, so a revoked role or a disabled account must
+/// end it rather than wait for the browser to go away.
+const ACCESS_CHECK_INTERVAL: Duration = Duration::from_secs(60);
+
+async fn revalidate_access(
+    session: Arc<WebSshSession>,
+    registry: ClientManager<WebSshSession>,
+    services: Services,
+) {
+    let cancel = session.cancellation().clone();
+    loop {
+        tokio::select! {
+            () = cancel.cancelled() => return,
+            () = tokio::time::sleep(ACCESS_CHECK_INTERVAL) => {}
+        }
+        let Some(target_id) = session.target_id() else {
+            continue;
+        };
+        let user_id = session.user_id();
+        let authorized = match services
+            .config_provider
+            .authorized_target_ids(user_id)
+            .await
+        {
+            Ok(ids) => ids.contains(&target_id),
+            Err(error) => {
+                warn!(%error, "Could not re-check the session's target access");
+                continue;
+            }
+        };
+        let enabled = match User::Entity::find_by_id(user_id).one(&services.db).await {
+            Ok(user) => user.is_some_and(|u| !u.disabled),
+            Err(error) => {
+                warn!(%error, "Could not re-check the session's user");
+                continue;
+            }
+        };
+        if !authorized || !enabled {
+            info!("Closing the web SSH session: its user no longer has access to the target");
+            registry.remove_session(session.id()).await;
+            return;
         }
     }
 }

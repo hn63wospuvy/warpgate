@@ -227,6 +227,14 @@ pub async fn load_visible(ctx: &AuthedSession, id: Uuid) -> Result<Option<Visibl
     else {
         return Ok(None);
     };
+    // Owner or not, a user who has lost access to the target loses its sessions
+    let authorized = services
+        .config_provider
+        .authorized_target_ids(user.user_id())
+        .await?;
+    if !authorized.contains(&model.target_id) {
+        return Ok(None);
+    }
     if model.owner_id == user.user_id() {
         return Ok(Some(Visible {
             model,
@@ -235,13 +243,6 @@ pub async fn load_visible(ctx: &AuthedSession, id: Uuid) -> Result<Option<Visibl
         }));
     }
     if !model.shared {
-        return Ok(None);
-    }
-    let authorized = services
-        .config_provider
-        .authorized_target_ids(user.user_id())
-        .await?;
-    if !authorized.contains(&model.target_id) {
         return Ok(None);
     }
     let can_control = WorkspaceShareMode::parse(&model.share_mode) == WorkspaceShareMode::Control;
@@ -382,6 +383,7 @@ impl Api {
             .all(&services.db)
             .await?
             .into_iter()
+            .filter(|model| authorized.contains(&model.target_id))
             .filter_map(|model| {
                 if model.owner_id == user.user_id() {
                     Some(Visible {
@@ -389,7 +391,7 @@ impl Api {
                         is_owner: true,
                         can_control: true,
                     })
-                } else if model.shared && authorized.contains(&model.target_id) {
+                } else if model.shared {
                     let can_control =
                         WorkspaceShareMode::parse(&model.share_mode) == WorkspaceShareMode::Control;
                     Some(Visible {
