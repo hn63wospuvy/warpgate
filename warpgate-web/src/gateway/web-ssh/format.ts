@@ -176,6 +176,31 @@ export function parseOsc7(data: string): string | null {
     }
 }
 
+/** Largest OSC 52 payload accepted (base64 characters) */
+const OSC52_MAX = 4 * 1024 * 1024
+
+/**
+ * The text of an OSC 52 clipboard write (`ESC ] 52 ; <selection> ; <base64> BEL`, data is
+ * what follows `52;`), as sent by programs that copy over SSH (Claude Code, vim, tmux).
+ * Clipboard queries (`?`) and clears get null: the remote never reads the clipboard.
+ */
+export function parseOsc52(data: string): string | null {
+    const sep = data.indexOf(';')
+    if (sep < 0 || !/^[cpqs0-7]*$/.test(data.slice(0, sep))) {
+        return null
+    }
+    const payload = data.slice(sep + 1).replace(/\s+/g, '')
+    if (!payload || payload === '?' || payload.length > OSC52_MAX) {
+        return null
+    }
+    try {
+        const bytes = Uint8Array.from(atob(payload), c => c.charCodeAt(0))
+        return new TextDecoder().decode(bytes)
+    } catch {
+        return null
+    }
+}
+
 /** Replaces the home directory prefix with `~` */
 export function shortPath(path: string, home: string | null): string {
     if (!home || home === '/') {

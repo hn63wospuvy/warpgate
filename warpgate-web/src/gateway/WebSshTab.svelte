@@ -37,7 +37,7 @@
     import { onDestroy } from 'svelte'
     import * as Zmodem from 'zmodem.js'
     import type { TerminalAccess, TerminalRow } from './web-ssh/ai/runner'
-    import { parseOsc7 } from './web-ssh/format'
+    import { parseOsc7, parseOsc52 } from './web-ssh/format'
     import { attachTouchScroll } from './web-ssh/touchScroll'
 
     enum ZmodemFeedResult {
@@ -278,6 +278,9 @@
         },
         fontFamily: TERMINAL_FONT,
         lineHeight: 1.15,
+        // Programs that take the mouse (Claude Code, vim, htop) disable drag-to-select;
+        // Shift+drag still selects natively, and on macOS so does Option+drag
+        macOptionClickForcesSelection: true,
     })
 
     const fitAddon = new FitAddon()
@@ -298,6 +301,29 @@
         const path = parseOsc7(data)
         if (path) {
             onCwdChange?.(path)
+        }
+        return true
+    })
+
+    // OSC 52: a program copying to the clipboard, e.g. Claude Code after a mouse selection
+    // (tmux passes it on). Honoured only right after the user clicked or typed in this
+    // terminal, so neither the remote host nor someone else in a shared shell can fill
+    // this viewer's clipboard on their own.
+    const OSC52_ACTIVITY_WINDOW_MS = 5000
+    let lastUserActivity = 0
+    function noteUserActivity() {
+        lastUserActivity = Date.now()
+    }
+    terminal.parser.registerOscHandler(52, data => {
+        const text = parseOsc52(data)
+        if (
+            text !== null &&
+            Date.now() - lastUserActivity < OSC52_ACTIVITY_WINDOW_MS &&
+            navigator.clipboard?.writeText
+        ) {
+            navigator.clipboard.writeText(text).catch(err => {
+                console.warn('Could not copy to the clipboard', err)
+            })
         }
         return true
     })
@@ -537,6 +563,9 @@
 
     function mountTerminal(el: HTMLDivElement) {
         el.addEventListener('paste', onPasteCapture, true)
+        el.addEventListener('pointerdown', noteUserActivity, true)
+        el.addEventListener('pointerup', noteUserActivity, true)
+        el.addEventListener('keydown', noteUserActivity, true)
         void checkClipboardReadable()
         // Open only once the web font is available so xterm measures the right glyph size
         const fontReady = Promise.race([
