@@ -1,5 +1,5 @@
 /**
- * Vietnamese input (Telex / VNI) for the on-screen keyboard.
+ * Vietnamese input (Telex) for the on-screen keyboard.
  *
  * A terminal has no input method, so the keyboard composes the current word
  * itself: it keeps the keys typed since the word started, recomposes the word
@@ -8,8 +8,6 @@
  * Words that aren't Vietnamese syllables (`ls`, `status`, `mysql`...) are left
  * exactly as typed, so shell commands still work with the mode switched on.
  */
-
-export type VietMethod = 'telex' | 'vni'
 
 // Tone index: 0 none, 1 sắc, 2 huyền, 3 hỏi, 4 ngã, 5 nặng
 const TONED: Record<string, string> = {
@@ -283,20 +281,11 @@ function placeTone(word: string, tone: number): string {
 // --- Key handling ------------------------------------------------------------
 
 const TELEX_TONES: Record<string, number> = { s: 1, f: 2, r: 3, x: 4, j: 5 }
-const VNI_TONES: Record<string, number> = {
-    '1': 1,
-    '2': 2,
-    '3': 3,
-    '4': 4,
-    '5': 5,
-}
 
-type Mark = 'hat' | 'horn' | 'breve' | 'w' | 'dstroke'
+type Mark = 'hat' | 'w' | 'dstroke'
 
 const MARKED: Record<Mark, Record<string, string>> = {
     hat: { a: 'â', e: 'ê', o: 'ô' },
-    horn: { o: 'ơ', u: 'ư' },
-    breve: { a: 'ă' },
     // Telex "w": ă, ơ or ư on whichever of a/o/u comes last
     w: { a: 'ă', o: 'ơ', u: 'ư' },
     dstroke: { d: 'đ' },
@@ -354,8 +343,8 @@ function applyMark(
         const c = chars[i]!
         chars[i] = makeVowel(base, 0, isUpper(c))
     }
-    // u + o (+ w/7) → ươ, except after "q" where u is part of the initial
-    if (mark === 'horn' || mark === 'w') {
+    // u + o + w → ươ, except after "q" where u is part of the initial
+    if (mark === 'w') {
         const uo = indices.find(
             (i, n) =>
                 plain(chars[i]!) === 'u' &&
@@ -399,40 +388,22 @@ function applyMark(
     return null
 }
 
-function applyKey(word: string, key: string, method: VietMethod): Step | null {
+function applyKey(word: string, key: string): Step | null {
     const k = lower(key)
-    if (method === 'telex') {
-        if (k in TELEX_TONES) {
-            return applyTone(word, TELEX_TONES[k]!, key)
-        }
-        if (k === 'z') {
-            return wordTone(word) ? { word: stripTone(word) } : null
-        }
-        if (k === 'a' || k === 'e' || k === 'o') {
-            return applyMark(word, 'hat', key, k)
-        }
-        if (k === 'w') {
-            return applyMark(word, 'w', key)
-        }
-        if (k === 'd') {
-            return applyMark(word, 'dstroke', key)
-        }
-        return null
+    if (k in TELEX_TONES) {
+        return applyTone(word, TELEX_TONES[k]!, key)
     }
-    if (k in VNI_TONES) {
-        return applyTone(word, VNI_TONES[k]!, key)
+    if (k === 'z') {
+        return wordTone(word) ? { word: stripTone(word) } : null
     }
-    switch (k) {
-        case '0':
-            return wordTone(word) ? { word: stripTone(word) } : null
-        case '6':
-            return applyMark(word, 'hat', key)
-        case '7':
-            return applyMark(word, 'horn', key)
-        case '8':
-            return applyMark(word, 'breve', key)
-        case '9':
-            return applyMark(word, 'dstroke', key)
+    if (k === 'a' || k === 'e' || k === 'o') {
+        return applyMark(word, 'hat', key, k)
+    }
+    if (k === 'w') {
+        return applyMark(word, 'w', key)
+    }
+    if (k === 'd') {
+        return applyMark(word, 'dstroke', key)
     }
     return null
 }
@@ -441,26 +412,44 @@ function applyKey(word: string, key: string, method: VietMethod): Step | null {
  * Composes the keys typed for one word. Falls back to the literal keys when
  * the result isn't a Vietnamese syllable.
  */
-export function composeWord(keys: string, method: VietMethod): string {
+export function composeWord(keys: string): string {
+    const chars = [...keys]
     let word = ''
     // After an undo ("tooo" → "too") the rest of the word is typed as is
     let literal = false
-    for (const key of keys) {
-        const step: Step | null = literal ? null : applyKey(word, key, method)
+    // Where an undo of a real Vietnamese word happened ("té" + s → "tes")
+    let undoAt = -1
+    chars.forEach((key, i) => {
+        const step: Step | null = literal ? null : applyKey(word, key)
         if (step) {
+            if (step.undone && isValid(word)) {
+                undoAt = i
+            }
             word = step.word
             literal = !!step.undone
         } else {
             const tone = wordTone(word)
             word = tone && !literal ? placeTone(word + key, tone) : word + key
         }
+    })
+    if (isValid(word)) {
+        return word
     }
-    return isValid(word) ? word : keys
+    // The undo was meant ("tess" → "tes", "tesss" → "tess"), unless other letters
+    // follow it: then it was a word like "error" or "passwd", typed as is
+    const undoKey = chars[undoAt]
+    if (
+        undoKey !== undefined &&
+        chars.slice(undoAt + 1).every(k => lower(k) === lower(undoKey))
+    ) {
+        return word
+    }
+    return keys
 }
 
-/** Whether the key takes part in composing a word with this method */
-export function isComposeKey(key: string, method: VietMethod): boolean {
-    return method === 'vni' ? /^[a-z0-9]$/i.test(key) : /^[a-z]$/i.test(key)
+/** Whether the key takes part in composing a word */
+export function isComposeKey(key: string): boolean {
+    return /^[a-z]$/i.test(key)
 }
 
 /**
@@ -478,10 +467,10 @@ export class VietComposer {
         this.shown = []
     }
 
-    /** Returns the data to send for a letter (or VNI digit) key */
-    type(key: string, method: VietMethod): string {
+    /** Returns the data to send for a letter key */
+    type(key: string): string {
         this.keys += key
-        const next = [...composeWord(this.keys, method)]
+        const next = [...composeWord(this.keys)]
         let same = 0
         while (
             same < this.shown.length &&

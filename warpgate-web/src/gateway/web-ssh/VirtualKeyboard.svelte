@@ -19,7 +19,7 @@
         type Modifiers,
         type SpecialKey,
     } from './keys'
-    import { isComposeKey, VietComposer, type VietMethod } from './vietnamese'
+    import { isComposeKey, VietComposer } from './vietnamese'
 
     interface Props {
         /** Sends already-encoded bytes to the active shell */
@@ -205,23 +205,17 @@
             : key.label
     }
 
-    // --- Vietnamese input (Telex / VNI) --------------------------------------
-    type VietMode = 'off' | VietMethod
-    const VIET_MODES: VietMode[] = ['off', 'telex', 'vni']
-    const VIET_LABELS: Record<VietMode, string> = {
-        off: 'EN',
-        telex: 'VI · Telex',
-        vni: 'VI · VNI',
-    }
-    function loadVietMode(): VietMode {
+    // --- Vietnamese input (Telex) ---------------------------------------------
+    function loadVietnamese(): boolean {
         try {
+            // Older builds stored the method ('telex' / 'vni'); both mean on
             const saved = localStorage.warpgateWebSSHVietnamese
-            return VIET_MODES.includes(saved) ? saved : 'off'
+            return saved === 'on' || saved === 'telex' || saved === 'vni'
         } catch {
-            return 'off'
+            return false
         }
     }
-    let vietMode: VietMode = $state(loadVietMode())
+    let vietnamese = $state(loadVietnamese())
     const composer = new VietComposer(
         encodeKey(
             { special: 'Backspace' },
@@ -229,12 +223,11 @@
         ),
     )
 
-    function cycleVietMode() {
-        vietMode =
-            VIET_MODES[(VIET_MODES.indexOf(vietMode) + 1) % VIET_MODES.length]!
+    function toggleVietnamese() {
+        vietnamese = !vietnamese
         composer.reset()
         try {
-            localStorage.warpgateWebSSHVietnamese = vietMode
+            localStorage.warpgateWebSSHVietnamese = vietnamese ? 'on' : 'off'
         } catch {
             // Storage unavailable; the choice lasts for this page only
         }
@@ -249,14 +242,14 @@
 
     function encode(press: KeyPress): string {
         if (
-            vietMode !== 'off' &&
+            vietnamese &&
             'char' in press &&
             !active.ctrl &&
             !active.alt &&
-            isComposeKey(press.char, vietMode)
+            isComposeKey(press.char)
         ) {
             const c = active.shift ? press.char.toUpperCase() : press.char
-            return composer.type(c, vietMode)
+            return composer.type(c)
         }
         if (
             'special' in press &&
@@ -386,14 +379,15 @@
         <button
             type="button"
             class="bar-btn"
-            class:on={vietMode !== 'off'}
+            class:on={vietnamese}
             tabindex="-1"
-            title="Vietnamese typing: English → Telex → VNI"
-            aria-label="Vietnamese typing: {VIET_LABELS[vietMode]}"
+            title="Vietnamese typing (Telex)"
+            aria-label="Vietnamese typing: {vietnamese ? 'on' : 'off'}"
+            aria-pressed={vietnamese}
             onpointerdown={e => e.preventDefault()}
-            onclick={cycleVietMode}
+            onclick={toggleVietnamese}
         >
-            <Languages size={14} />{VIET_LABELS[vietMode]}
+            <Languages size={14} />{vietnamese ? 'VI' : 'EN'}
         </button>
         <button
             type="button"
